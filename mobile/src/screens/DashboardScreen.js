@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -5,16 +6,9 @@ import {
   TouchableOpacity,
   StyleSheet,
   Dimensions,
-  Image,
-  Modal,
   Animated,
-  StatusBar,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import api from '../services/api';
-import { API_BASE_URL, APP_NAME, COMPANY_NAME } from '../config/constants';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -27,16 +21,22 @@ const DEFAULT_VOUCHERS = [
   { id: 'v6', label: 'E-Gift Voucher 6', amount: 10000 },
 ];
 
-export default function DashboardScreen({ navigation, user, onLogout }) {
-  const [coins, setCoins] = useState(user?.coins || 0);
-  const [ecpm, setEcpm] = useState(100);
-  const [vouchers, setVouchers] = useState(DEFAULT_VOUCHERS);
+export default function DashboardScreen({
+  user,
+  config,
+  onPlayMode,
+  onOpenModal,
+  onRefresh,
+}) {
+  const coins = user?.coins || 0;
+  const ecpm = Number(config?.live_ecpm || config?.ecpm || 100);
+  const vouchers =
+    Array.isArray(config?.vouchers) && config.vouchers.length > 0
+      ? config.vouchers
+      : DEFAULT_VOUCHERS;
+
   const [activeVoucherIndex, setActiveVoucherIndex] = useState(0);
-  const [winnerPopup, setWinnerPopup] = useState(null);
-  const [showWinnerModal, setShowWinnerModal] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [bannerTick, setBannerTick] = useState(0);
-  const [loadingConfig, setLoadingConfig] = useState(false);
 
   const avatarBounce = useRef(new Animated.Value(0)).current;
 
@@ -57,59 +57,6 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
     ).start();
   }, [avatarBounce]);
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setBannerTick((prev) => prev + 1);
-    }, 30000);
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    let isMounted = true;
-    const syncDashboardData = async () => {
-      setLoadingConfig(true);
-      try {
-        const [configRes, profileRes] = await Promise.allSettled([
-          api.get('/api/config'),
-          api.get('/api/user/profile'),
-        ]);
-
-        if (!isMounted) return;
-
-        if (configRes.status === 'fulfilled' && configRes.value?.data) {
-          const cfg = configRes.value.data;
-          if (cfg.ecpm) setEcpm(Number(cfg.ecpm));
-          if (Array.isArray(cfg.voucher_tiers) && cfg.voucher_tiers.length > 0) {
-            setVouchers(cfg.voucher_tiers);
-          }
-          if (cfg.winner_popup?.enabled && cfg.winner_popup?.image_url) {
-            const seenFlag = await AsyncStorage.getItem('winner_popup_seen_session');
-            if (!seenFlag) {
-              setWinnerPopup(cfg.winner_popup);
-              setShowWinnerModal(true);
-              await AsyncStorage.setItem('winner_popup_seen_session', '1');
-            }
-          }
-        }
-
-        if (profileRes.status === 'fulfilled' && profileRes.value?.data) {
-          const latestCoins = profileRes.value.data.coins ?? coins;
-          setCoins(latestCoins);
-        }
-      } catch (err) {
-        // Non-blocking fallback to cached local state
-      } finally {
-        if (isMounted) setLoadingConfig(false);
-      }
-    };
-
-    syncDashboardData();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // 40% combined user revenue pool (35% base + 5% skill)
   const userPoolRupees = (coins / 1000) * ecpm * 0.4;
   const activeVoucher = vouchers[activeVoucherIndex] || vouchers[0];
   const rawProgress = activeVoucher?.amount
@@ -125,48 +72,35 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
   }, [isCurrentUnlocked, activeVoucherIndex, vouchers.length]);
 
   const handleStartGame = (mode) => {
-    if (paused) {
-      setPaused(false);
-    }
-    navigation.navigate('Game', {
-      mode,
-      currentCoins: coins,
-      activeVoucher,
-    });
+    if (paused) setPaused(false);
+    if (onPlayMode) onPlayMode(mode);
   };
 
-  const handleExitApp = () => {
-    Alert.alert(
-      'Exit Game',
-      'Do you want to pause or sign out of CubeGrid?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: () => {
-            if (onLogout) onLogout();
-          },
-        },
-      ]
-    );
+  const handleExitPrompt = () => {
+    Alert.alert('CubeGrid', 'మీరు Settings ఓపెన్ చేయాలనుకుంటున్నారా?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Settings',
+        onPress: () => onOpenModal && onOpenModal('settings'),
+      },
+    ]);
   };
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#05070D" />
-
-      {/* Top Header Bar: User M Coins & Pause/Exit Controls */}
       <View style={styles.topBar}>
-        <View style={styles.coinPill}>
+        <TouchableOpacity
+          style={styles.coinPill}
+          onPress={() => onRefresh && onRefresh()}
+        >
           <View style={styles.mCoinBadge}>
             <Text style={styles.mCoinLetter}>M</Text>
           </View>
           <Text style={styles.coinValue}>{coins.toLocaleString()}</Text>
-        </View>
+        </TouchableOpacity>
 
         <Text style={styles.brandTitle} numberOfLines={1}>
-          {APP_NAME || 'CUBEGRID'}
+          CUBEGRID
         </Text>
 
         <View style={styles.controlRow}>
@@ -176,13 +110,21 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
           >
             <Text style={styles.iconControlText}>{paused ? '▶' : '⏸'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.iconControlBtn} onPress={handleExitApp}>
+          <TouchableOpacity
+            style={styles.iconControlBtn}
+            onPress={() => onOpenModal && onOpenModal('settings')}
+          >
+            <Text style={styles.iconControlText}>☰</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.iconControlBtn}
+            onPress={handleExitPrompt}
+          >
             <Text style={styles.iconControlText}>✕</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Top 6 Sequential E-Gift Voucher Cards (No raw target coin numbers) */}
       <View style={styles.voucherGrid}>
         {vouchers.slice(0, 6).map((item, idx) => {
           const active = idx === activeVoucherIndex;
@@ -195,16 +137,10 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
                 active && styles.voucherCardActive,
                 unlocked && styles.voucherCardUnlocked,
               ]}
-              onPress={() =>
-                navigation.navigate('Gifts', {
-                  selectedVoucher: item,
-                  coins,
-                  userPoolRupees,
-                })
-              }
+              onPress={() => onOpenModal && onOpenModal('gifts')}
             >
               <Text style={styles.voucherLabel} numberOfLines={1}>
-                {item.label || `Voucher ${idx + 1}`}
+                {item.tier || item.label || `Voucher ${idx + 1}`}
               </Text>
               <Text style={styles.voucherAmount}>₹{item.amount}</Text>
             </TouchableOpacity>
@@ -212,11 +148,10 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
         })}
       </View>
 
-      {/* Flag-Free 36px 3D Avatar Movement Track (Percentage Only) */}
       <View style={styles.trackCard}>
         <View style={styles.trackHeaderRow}>
           <Text style={styles.trackTitle}>
-            {activeVoucher?.label} (₹{activeVoucher?.amount})
+            {activeVoucher?.tier || activeVoucher?.label || 'E-Gift Voucher'} (₹{activeVoucher?.amount})
           </Text>
           <Text style={styles.trackPercent}>{progressPercent}%</Text>
         </View>
@@ -237,12 +172,11 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
         </View>
       </View>
 
-      {/* Two Compact 3D Hero Game Mode Cards */}
       <View style={styles.gamesContainer}>
         <TouchableOpacity
           style={[styles.gameCard, styles.blockkCard]}
           activeOpacity={0.9}
-          onPress={() => handleStartGame('BLOCKK_BLAST')}
+          onPress={() => handleStartGame('BLOCKK BLAST')}
         >
           <View style={styles.gameArtworkBadge}>
             <Text style={styles.gameEmoji}>🟦🟨🟥</Text>
@@ -259,7 +193,7 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
         <TouchableOpacity
           style={[styles.gameCard, styles.colourCard]}
           activeOpacity={0.9}
-          onPress={() => handleStartGame('COLOUR_CRUSH')}
+          onPress={() => handleStartGame('COLOUR CRUSH')}
         >
           <View style={styles.gameArtworkBadge}>
             <Text style={styles.gameEmoji}>💎🔮✨</Text>
@@ -274,11 +208,10 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
         </TouchableOpacity>
       </View>
 
-      {/* Prominent STATS and GIFTS Action Pills */}
       <View style={styles.utilityRow}>
         <TouchableOpacity
           style={styles.utilityPill}
-          onPress={() => navigation.navigate('Stats', { coins, userPoolRupees })}
+          onPress={() => onOpenModal && onOpenModal('stats')}
         >
           <Text style={styles.utilityIcon}>📊</Text>
           <Text style={styles.utilityLabel}>STATS</Text>
@@ -286,62 +219,12 @@ export default function DashboardScreen({ navigation, user, onLogout }) {
 
         <TouchableOpacity
           style={[styles.utilityPill, styles.giftsPill]}
-          onPress={() =>
-            navigation.navigate('Gifts', {
-              selectedVoucher: activeVoucher,
-              coins,
-              userPoolRupees,
-            })
-          }
+          onPress={() => onOpenModal && onOpenModal('gifts')}
         >
           <Text style={styles.utilityIcon}>🎁</Text>
           <Text style={styles.utilityLabel}>GIFTS</Text>
         </TouchableOpacity>
       </View>
-
-      {/* Persistent 50px Bottom Banner Ad Container (Zero-Blank Guard) */}
-      <View style={styles.bottomBanner}>
-        <Text style={styles.bannerBrand}>
-          {COMPANY_NAME || 'Yash Entertainments'} • Play & Win E-Gift Vouchers
-        </Text>
-        {loadingConfig ? (
-          <ActivityIndicator size="small" color="#FFD700" />
-        ) : (
-          <Text style={styles.bannerBadge}>LIVE #{bannerTick + 1}</Text>
-        )}
-      </View>
-
-      {/* Optional 3cm x 3cm Winner Proof Popup */}
-      <Modal
-        visible={showWinnerModal && Boolean(winnerPopup)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowWinnerModal(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.winnerModalCard}>
-            <TouchableOpacity
-              style={styles.modalCloseBtn}
-              onPress={() => setShowWinnerModal(false)}
-            >
-              <Text style={styles.modalCloseText}>✕</Text>
-            </TouchableOpacity>
-            <Text style={styles.winnerTitle}>
-              {winnerPopup?.title || 'Recent Voucher Winner'}
-            </Text>
-            {winnerPopup?.image_url ? (
-              <Image
-                source={{ uri: winnerPopup.image_url }}
-                style={styles.winnerProofImage}
-                resizeMode="cover"
-              />
-            ) : null}
-            <Text style={styles.winnerCaption}>
-              {winnerPopup?.caption || 'Verified E-Gift Voucher Payout'}
-            </Text>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -352,6 +235,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#05070D',
     paddingTop: 10,
     paddingHorizontal: 12,
+    paddingBottom: 10,
     justifyContent: 'space-between',
   },
   topBar: {
@@ -394,16 +278,16 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     fontSize: 15,
     letterSpacing: 1,
-    maxWidth: SCREEN_WIDTH * 0.36,
+    maxWidth: SCREEN_WIDTH * 0.32,
   },
   controlRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
   },
   iconControlBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: '#141B2D',
     borderWidth: 1,
     borderColor: '#2A3550',
@@ -415,7 +299,7 @@ const styles = StyleSheet.create({
   },
   iconControlText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
   },
   voucherGrid: {
@@ -599,79 +483,5 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontSize: 13,
     letterSpacing: 0.6,
-  },
-  bottomBanner: {
-    height: 50,
-    backgroundColor: '#0D1323',
-    borderTopWidth: 1,
-    borderColor: '#1E293B',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  bannerBrand: {
-    color: '#CBD5E1',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  bannerBadge: {
-    color: '#FFD700',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  winnerModalCard: {
-    width: 240,
-    backgroundColor: '#111827',
-    borderRadius: 16,
-    padding: 16,
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#FFD700',
-  },
-  modalCloseBtn: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: '#1F2937',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCloseText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 12,
-  },
-  winnerTitle: {
-    color: '#FFD700',
-    fontWeight: '900',
-    fontSize: 14,
-    marginTop: 8,
-    marginBottom: 10,
-    textAlign: 'center',
-  },
-  winnerProofImage: {
-    width: 114,
-    height: 114,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#374151',
-    marginBottom: 10,
-  },
-  winnerCaption: {
-    color: '#E5E7EB',
-    fontSize: 12,
-    textAlign: 'center',
   },
 });
