@@ -1,22 +1,23 @@
 {
-  "expo": {
-    "name": "CubeGrid: Block Puzzle",
-    "slug": "cubegrid-block-puzzle",
-    "version": "1.0.0",
-    "orientation": "portrait",
-    "userInterfaceStyle": "dark",
-    "splash": {
-      "backgroundColor": "#000000"
-    },
-    "assetBundlePatterns": [
-      "**/*"
-    ],
-    "android": {
-      "package": "com.yashentertainments.cubegrid",
-      "versionCode": 1,
-      "adaptiveIcon": {
-        "backgroundColor": "#000000"
-      }
-    }
-  }
+  "name": "cubegrid-block-puzzle",
+  "version": "1.0.0",
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios"
+  },
+  "dependencies": {
+    "expo": "~52.0.0",
+    "expo-status-bar": "~2.0.0",
+    "expo-linear-gradient": "~14.0.0",
+    "expo-haptics": "~14.0.0",
+    "@react-native-async-storage/async-storage": "1.23.1",
+    "react": "18.3.1",
+    "react-native": "0.76.5"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2"
+  },
+  "private": true
 }
