@@ -8,9 +8,11 @@ async function request(path, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
+    const token = await AsyncStorage.getItem(ADMIN_TOKEN_KEY);
     const res = await fetch(`${API_BASE_URL}${path}`, {
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },
       ...options,
@@ -35,7 +37,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-    } catch (err) {
+    } catch {
       return {
         user: {
           id: `local_${Date.now()}`,
@@ -62,6 +64,33 @@ export const api = {
     }
   },
 
+  logBlankAd: async (payload) => {
+    try {
+      return await request('/api/ads/blank', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      return null;
+    }
+  },
+
+  getStats: async (userId) => {
+    try {
+      return await request(`/api/stats/${userId}`);
+    } catch {
+      return { leaderboard: [], history: [] };
+    }
+  },
+
+  getGifts: async (userId) => {
+    try {
+      return await request(`/api/gifts/${userId}`);
+    } catch {
+      return { requests: [] };
+    }
+  },
+
   redeemVoucher: (payload) =>
     request('/api/gifts/redeem', {
       method: 'POST',
@@ -72,6 +101,20 @@ export const api = {
     request('/api/admin/verify-pin', {
       method: 'POST',
       body: JSON.stringify({ pin }),
+    }),
+
+  getAdminDashboard: () => request('/api/admin/dashboard'),
+
+  updateAdminConfig: (payload) =>
+    request('/api/admin/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  blockUser: (userId, blocked) =>
+    request(`/api/admin/users/${userId}/block`, {
+      method: 'POST',
+      body: JSON.stringify({ blocked }),
     }),
 };
 
@@ -109,3 +152,4 @@ export const storage = {
 };
 
 export default api;
+
