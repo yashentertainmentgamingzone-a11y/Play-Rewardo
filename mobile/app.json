@@ -17,6 +17,17 @@
       "adaptiveIcon": {
         "backgroundColor": "#0B0E17"
       }
-    }
+    },
+    "plugins": [
+      "expo-splash-screen",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "kotlinVersion": "1.9.25"
+          }
+        }
+      ]
+    ]
   }
 }
