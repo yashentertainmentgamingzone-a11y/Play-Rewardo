@@ -6,16 +6,16 @@
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "splash": {
-      "backgroundColor": "#000000"
+      "backgroundColor": "#0B0E17"
     },
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.playrewardo.cubegrid"
+    },
     "android": {
-      "package": "com.yashentertainments.cubegrid",
-      "versionCode": 1,
+      "package": "com.playrewardo.cubegrid",
       "adaptiveIcon": {
-        "backgroundColor": "#000000"
+        "backgroundColor": "#0B0E17"
       }
     }
   }
