@@ -3,7 +3,6 @@ import {
   View, Text, StyleSheet, StatusBar, TouchableOpacity, TextInput,
   Modal, Image, SafeAreaView, ActivityIndicator, Alert
 } from 'react-native';
-import * as SplashScreen from 'expo-splash-screen';
 import { api, storage } from './src/services/api';
 import { DEFAULT_CONFIG, COLORS } from './src/config/constants';
 import DashboardScreen from './src/screens/DashboardScreen';
@@ -12,8 +11,6 @@ import Modals from './src/components/Modals';
 
 const GameScreen = React.lazy(() => import('./src/screens/GameScreen'));
 const AdminScreen = React.lazy(() => import('./src/screens/AdminScreen'));
-
-SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
@@ -45,7 +42,6 @@ export default function App() {
   const bannerTimerRef = useRef(null);
 
   useEffect(() => {
-    SplashScreen.hideAsync().catch(() => {});
     const splashTimer = setTimeout(() => {
       setShowSplash(false);
     }, 1000);
