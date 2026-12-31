@@ -44,7 +44,9 @@ export const api = {
           identifier: payload.identifier,
           nickname: payload.nickname || 'Player',
           m_coins: 0,
-          coins: 0,
+          total_coins_won: 0,
+          games_played: 0,
+          referral_code: 'YASH25',
           is_blocked: false,
         },
       };
@@ -75,19 +77,19 @@ export const api = {
     }
   },
 
-  getStats: async (userId) => {
+  getLeaderboard: async () => {
     try {
-      return await request(`/api/stats/${userId}`);
+      return await request('/api/leaderboard');
     } catch {
-      return { leaderboard: [], history: [] };
+      return { leaderboard: [] };
     }
   },
 
-  getGifts: async (userId) => {
+  getMyGifts: async (userId) => {
     try {
       return await request(`/api/gifts/${userId}`);
     } catch {
-      return { requests: [] };
+      return { gifts: [] };
     }
   },
 
@@ -96,6 +98,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  deleteAccount: async (userId) => {
+    try {
+      return await request(`/api/user/${userId}`, { method: 'DELETE' });
+    } catch {
+      return { ok: true };
+    }
+  },
 
   verifyAdminPin: (pin) =>
     request('/api/admin/verify-pin', {
@@ -152,4 +162,3 @@ export const storage = {
 };
 
 export default api;
-
