@@ -50,7 +50,6 @@ export const DEFAULT_CONFIG = {
   winner_popup_caption: 'Verified E-Gift Voucher delivered!',
 };
 
-// 60/35/5 Split (40% User Pool) & Live eCPM ఆధారంగా అవసరమైన M Coins లెక్కింపు
 export function calculateRequiredCoins(voucherRupees, liveEcpm = 100) {
   const safeEcpm = Math.max(10, Number(liveEcpm) || 100);
   const userPoolPer1000Ads = safeEcpm * 0.4;
