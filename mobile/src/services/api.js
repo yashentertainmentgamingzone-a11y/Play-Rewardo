@@ -41,6 +41,7 @@ export const api = {
           id: `local_${Date.now()}`,
           identifier: payload.identifier,
           nickname: payload.nickname || 'Player',
+          m_coins: 0,
           coins: 0,
           is_blocked: false,
         },
@@ -50,11 +51,16 @@ export const api = {
 
   getProfile: (userId) => request(`/api/user/${userId}`),
 
-  submitScore: (payload) =>
-    request('/api/game/score', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  submitGameScore: async (payload) => {
+    try {
+      return await request('/api/game/score', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      return null;
+    }
+  },
 
   redeemVoucher: (payload) =>
     request('/api/gifts/redeem', {
