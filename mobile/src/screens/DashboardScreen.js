@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -28,17 +27,27 @@ export default function DashboardScreen({
   onOpenModal,
   onRefresh,
 }) {
-  const coins = user?.coins || 0;
-  const ecpm = Number(config?.live_ecpm || config?.ecpm || 100);
-  const vouchers =
-    Array.isArray(config?.vouchers) && config.vouchers.length > 0
+  const coins = Number(user?.m_coins ?? user?.coins ?? 0);
+  const ecpm = Number(config?.live_ecpm_inr || config?.live_ecpm || config?.ecpm || 100);
+  const rawTiers =
+    Array.isArray(config?.tiers) && config.tiers.length > 0
+      ? config.tiers
+      : Array.isArray(config?.vouchers) && config.vouchers.length > 0
       ? config.vouchers
       : DEFAULT_VOUCHERS;
+
+  const vouchers = rawTiers.slice(0, 6).map((item, idx) => ({
+    id: item.id || `v${idx + 1}`,
+    label: item.title || item.tier || item.label || `E-Gift Voucher ${idx + 1}`,
+    amount: Number(item.rupee_value ?? item.amount ?? DEFAULT_VOUCHERS[idx]?.amount ?? 100),
+    targetCoins: Number(item.target_coins || 0),
+  }));
 
   const [activeVoucherIndex, setActiveVoucherIndex] = useState(0);
   const [paused, setPaused] = useState(false);
 
   const avatarBounce = useRef(new Animated.Value(0)).current;
+  const avatarSlide = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     Animated.loop(
@@ -58,18 +67,51 @@ export default function DashboardScreen({
   }, [avatarBounce]);
 
   const userPoolRupees = (coins / 1000) * ecpm * 0.4;
+
+  // Auto-advance active target voucher whenever current tier threshold is reached
+  useEffect(() => {
+    const nextIdx = vouchers.findIndex((v) =>
+      v.targetCoins > 0 ? coins < v.targetCoins : userPoolRupees < v.amount
+    );
+    if (nextIdx === -1) {
+      setActiveVoucherIndex(vouchers.length - 1);
+    } else {
+      setActiveVoucherIndex(nextIdx);
+    }
+  }, [coins, userPoolRupees, vouchers.length]);
+
   const activeVoucher = vouchers[activeVoucherIndex] || vouchers[0];
-  const rawProgress = activeVoucher?.amount
-    ? (userPoolRupees / activeVoucher.amount) * 100
+  const prevVoucher = activeVoucherIndex > 0 ? vouchers[activeVoucherIndex - 1] : null;
+
+  const currentVal = activeVoucher.targetCoins > 0 ? coins : userPoolRupees;
+  const floorVal = prevVoucher
+    ? activeVoucher.targetCoins > 0
+      ? prevVoucher.targetCoins
+      : prevVoucher.amount
     : 0;
-  const progressPercent = Math.min(100, Math.max(0, Math.round(rawProgress)));
-  const isCurrentUnlocked = progressPercent >= 100;
+  const ceilingVal =
+    activeVoucher.targetCoins > 0 ? activeVoucher.targetCoins : activeVoucher.amount;
+
+  const span = Math.max(ceilingVal - floorVal, 1);
+  const ratio = Math.min(1, Math.max(0, (currentVal - floorVal) / span));
 
   useEffect(() => {
-    if (isCurrentUnlocked && activeVoucherIndex < vouchers.length - 1) {
-      setActiveVoucherIndex((prev) => prev + 1);
-    }
-  }, [isCurrentUnlocked, activeVoucherIndex, vouchers.length]);
+    Animated.timing(avatarSlide, {
+      toValue: ratio,
+      duration: 650,
+      useNativeDriver: false,
+    }).start();
+  }, [ratio, avatarSlide]);
+
+  const fillWidth = avatarSlide.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['4%', '100%'],
+  });
+
+  const avatarLeft = avatarSlide.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '88%'],
+  });
 
   const handleStartGame = (mode) => {
     if (paused) setPaused(false);
@@ -125,10 +167,12 @@ export default function DashboardScreen({
         </View>
       </View>
 
+      {/* Top 6 Sequential E-Gift Voucher Cards (No Raw Target Numbers) */}
       <View style={styles.voucherGrid}>
-        {vouchers.slice(0, 6).map((item, idx) => {
+        {vouchers.map((item, idx) => {
           const active = idx === activeVoucherIndex;
-          const unlocked = userPoolRupees >= item.amount;
+          const unlocked =
+            item.targetCoins > 0 ? coins >= item.targetCoins : userPoolRupees >= item.amount;
           return (
             <TouchableOpacity
               key={item.id || idx}
@@ -140,29 +184,32 @@ export default function DashboardScreen({
               onPress={() => onOpenModal && onOpenModal('gifts')}
             >
               <Text style={styles.voucherLabel} numberOfLines={1}>
-                {item.tier || item.label || `Voucher ${idx + 1}`}
+                {item.label}
               </Text>
-              <Text style={styles.voucherAmount}>₹{item.amount}</Text>
+              <Text style={styles.voucherAmount}>₹{item.amount.toLocaleString('en-IN')}</Text>
             </TouchableOpacity>
           );
         })}
       </View>
 
+      {/* Flag-Free, Percentage-Free 3D Avatar Movement Track (UODATE) */}
       <View style={styles.trackCard}>
         <View style={styles.trackHeaderRow}>
-          <Text style={styles.trackTitle}>
-            {activeVoucher?.tier || activeVoucher?.label || 'E-Gift Voucher'} (₹{activeVoucher?.amount})
-          </Text>
-          <Text style={styles.trackPercent}>{progressPercent}%</Text>
+          <Text style={styles.trackStartLabel}>START</Text>
+          <View style={styles.targetPill}>
+            <Text style={styles.trackTitle}>
+              {activeVoucher.label} (₹{activeVoucher.amount.toLocaleString('en-IN')})
+            </Text>
+          </View>
         </View>
 
         <View style={styles.trackRail}>
-          <View style={[styles.trackFill, { width: `${progressPercent}%` }]} />
+          <Animated.View style={[styles.trackFill, { width: fillWidth }]} />
           <Animated.View
             style={[
               styles.avatar3D,
               {
-                left: `${Math.min(88, Math.max(0, progressPercent - 5))}%`,
+                left: avatarLeft,
                 transform: [{ translateY: avatarBounce }],
               },
             ]}
@@ -172,6 +219,7 @@ export default function DashboardScreen({
         </View>
       </View>
 
+      {/* Compact Ultra-Attractive 3D Arcade Game Cards */}
       <View style={styles.gamesContainer}>
         <TouchableOpacity
           style={[styles.gameCard, styles.blockkCard]}
@@ -208,6 +256,7 @@ export default function DashboardScreen({
         </TouchableOpacity>
       </View>
 
+      {/* Prominent STATS & GIFTS Utility Buttons */}
       <View style={styles.utilityRow}>
         <TouchableOpacity
           style={styles.utilityPill}
@@ -349,15 +398,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
-  trackTitle: {
-    color: '#E2E8F0',
-    fontSize: 12,
-    fontWeight: '700',
+  trackStartLabel: {
+    color: '#64748B',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
   },
-  trackPercent: {
+  targetPill: {
+    backgroundColor: '#162038',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FFD700',
+  },
+  trackTitle: {
     color: '#FFD700',
-    fontSize: 14,
-    fontWeight: '900',
+    fontSize: 11,
+    fontWeight: '800',
   },
   trackRail: {
     height: 22,
@@ -485,3 +543,4 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
 });
+
