@@ -36,7 +36,7 @@ jobs:
       - name: Bundle JS for Offline APK
         run: |
           mkdir -p android/app/src/main/assets
-          npx expo export:embed --platform android --dev true --entry-file node_modules/expo/AppEntry.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+          npx expo export:embed --platform android --dev false --entry-file node_modules/expo/AppEntry.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
 
       - name: Build Android APK
         run: |
@@ -49,6 +49,7 @@ jobs:
         with:
           name: CubeGrid-Block-Puzzle-APK
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+
 
 
 
