@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const TRACK_INNER_WIDTH = SCREEN_WIDTH - 44;
 
 const DEFAULT_VOUCHERS = [
   { id: 'v1', label: 'E-Gift Voucher 1', amount: 100 },
@@ -47,7 +48,7 @@ export default function DashboardScreen({
   const [paused, setPaused] = useState(false);
 
   const avatarBounce = useRef(new Animated.Value(0)).current;
-  const avatarSlide = useRef(new Animated.Value(0)).current;
+  const avatarProgress = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     Animated.loop(
@@ -68,7 +69,6 @@ export default function DashboardScreen({
 
   const userPoolRupees = (coins / 1000) * ecpm * 0.4;
 
-  // Auto-advance active target voucher whenever current tier threshold is reached
   useEffect(() => {
     const nextIdx = vouchers.findIndex((v) =>
       v.targetCoins > 0 ? coins < v.targetCoins : userPoolRupees < v.amount
@@ -96,22 +96,20 @@ export default function DashboardScreen({
   const ratio = Math.min(1, Math.max(0, (currentVal - floorVal) / span));
 
   useEffect(() => {
-    Animated.timing(avatarSlide, {
+    Animated.timing(avatarProgress, {
       toValue: ratio,
       duration: 650,
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
-  }, [ratio, avatarSlide]);
+  }, [ratio, avatarProgress]);
 
-  const fillWidth = avatarSlide.interpolate({
+  const maxSlidePx = Math.max(TRACK_INNER_WIDTH - 36, 40);
+  const avatarTranslateX = avatarProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: ['4%', '100%'],
+    outputRange: [0, maxSlidePx],
   });
 
-  const avatarLeft = avatarSlide.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0%', '88%'],
-  });
+  const fillWidthPct = `${Math.round(Math.max(4, ratio * 100))}%`;
 
   const handleStartGame = (mode) => {
     if (paused) setPaused(false);
@@ -167,7 +165,7 @@ export default function DashboardScreen({
         </View>
       </View>
 
-      {/* Top 6 Sequential E-Gift Voucher Cards (No Raw Target Numbers) */}
+      {/* Top 6 Sequential E-Gift Voucher Cards */}
       <View style={styles.voucherGrid}>
         {vouchers.map((item, idx) => {
           const active = idx === activeVoucherIndex;
@@ -192,7 +190,7 @@ export default function DashboardScreen({
         })}
       </View>
 
-      {/* Flag-Free, Percentage-Free 3D Avatar Movement Track (UODATE) */}
+      {/* Flag-Free, Percentage-Free 3D Avatar Movement Track (100% Native Driver) */}
       <View style={styles.trackCard}>
         <View style={styles.trackHeaderRow}>
           <Text style={styles.trackStartLabel}>START</Text>
@@ -204,13 +202,15 @@ export default function DashboardScreen({
         </View>
 
         <View style={styles.trackRail}>
-          <Animated.View style={[styles.trackFill, { width: fillWidth }]} />
+          <View style={[styles.trackFill, { width: fillWidthPct }]} />
           <Animated.View
             style={[
               styles.avatar3D,
               {
-                left: avatarLeft,
-                transform: [{ translateY: avatarBounce }],
+                transform: [
+                  { translateX: avatarTranslateX },
+                  { translateY: avatarBounce },
+                ],
               },
             ]}
           >
@@ -431,6 +431,7 @@ const styles = StyleSheet.create({
   },
   avatar3D: {
     position: 'absolute',
+    left: 0,
     width: 36,
     height: 36,
     borderRadius: 18,
@@ -543,4 +544,5 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
 });
+
 
