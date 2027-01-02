@@ -12,7 +12,7 @@ import Modals from './src/components/Modals';
 const GameScreen = React.lazy(() => import('./src/screens/GameScreen'));
 const AdminScreen = React.lazy(() => import('./src/screens/AdminScreen'));
 
-const RENDER_API_URL = 'https://onrender.com';
+const RENDER_API_URL = 'https://play-rewardo.onrender.com';
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
