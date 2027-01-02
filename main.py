@@ -3,11 +3,13 @@ import hmac
 import hashlib
 import secrets
 import math
+import smtplib
+from email.message import EmailMessage
 from datetime import datetime, timedelta, timezone, date
 from typing import Optional, List
 import asyncpg
 import redis.asyncio as aioredis
-from fastapi import FastAPI, HTTPException, Header, Depends
+from fastapi import FastAPI, HTTPException, Header, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -15,9 +17,14 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 REDIS_URL = os.getenv("REDIS_URL", "")
-ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "owner@yashentertainments.com")
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "yashentertainmentgamingzone@gmail.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "Admin@2026")
 ADMIN_PIN = os.getenv("ADMIN_PIN", "135790")
+OFFICIAL_ALERT_EMAIL = os.getenv("OFFICIAL_ALERT_EMAIL", "yashentertainmentgamingzone@gmail.com")
+SMTP_HOST = os.getenv("SMTP_HOST", "gmail.com")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASS = os.getenv("SMTP_PASS", "")
 HMAC_SECRET = os.getenv("HMAC_SECRET", "yash_cubegrid_secret_key_2026")
 JWT_SECRET = os.getenv("JWT_SECRET", "yash_jwt_secret_2026")
 
@@ -34,14 +41,11 @@ app.add_middleware(
 db_pool: Optional[asyncpg.Pool] = None
 redis_client: Optional[aioredis.Redis] = None
 
-
 def now_ist() -> datetime:
     return datetime.now(IST)
 
-
 def today_ist() -> date:
     return now_ist().date()
-
 
 def verify_hmac(payload: str, signature: str) -> bool:
     if not signature:
@@ -49,15 +53,37 @@ def verify_hmac(payload: str, signature: str) -> bool:
     expected = hmac.new(HMAC_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)
 
-
 def calculate_target_coins(rupee_value: float, ecpm_inr: float, user_pool_pct: float) -> int:
-    # 1,000 impressions = ecpm_inr; 100 coins baseline = 1 rupee at fallback
     effective_ecpm = max(10.0, float(ecpm_inr))
     pool_ratio = max(0.05, float(user_pool_pct) / 100.0)
     scale_factor = 100.0 / effective_ecpm
     raw_coins = (float(rupee_value) * 100.0 * scale_factor) / (pool_ratio / 0.40)
     return max(100, int(math.ceil(raw_coins)))
 
+def send_security_alert_email(attempted_email: str, pin_entered: str, device_info: str):
+    if not SMTP_USER or not SMTP_PASS:
+        print(f"[SECURITY ALERT] Failed Admin Login Attempt | Email: {attempted_email} | Device: {device_info}")
+        return
+    try:
+        timestamp_ist = now_ist().strftime("%d-%b-%Y %I:%M:%S %p IST")
+        msg = EmailMessage()
+        msg["Subject"] = "SECURITY ALERT: Failed Owner Admin Login - CubeGrid"
+        msg["From"] = SMTP_USER
+        msg["To"] = OFFICIAL_ALERT_EMAIL
+        msg.set_content(
+            f"Warning! Someone failed to log into the PLAYREWARDO Owner Admin Panel.\n\n"
+            f"Time (IST): {timestamp_ist}\n"
+            f"Entered Email: {attempted_email}\n"
+            f"Entered PIN Masked: {'*' * len(pin_entered)}\n"
+            f"Device Info: {device_info}\n\n"
+            f"If this was not you, review your Render Environment Variables immediately."
+        )
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as server:
+            server.starttls()
+            server.login(SMTP_USER, SMTP_PASS)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"[SMTP ERROR] Security alert failed: {e}")
 
 @app.on_event("startup")
 async def startup():
@@ -72,14 +98,12 @@ async def startup():
     if REDIS_URL:
         redis_client = aioredis.from_url(REDIS_URL, decode_responses=True)
 
-
 @app.on_event("shutdown")
 async def shutdown():
     if db_pool:
         await db_pool.close()
     if redis_client:
         await redis_client.close()
-
 
 # -------------------- MODELS --------------------
 class AuthRequest(BaseModel):
@@ -91,10 +115,9 @@ class AuthRequest(BaseModel):
     referred_by: Optional[str] = None
     fcm_token: Optional[str] = None
 
-
 class RoundSubmitRequest(BaseModel):
     uid: str
-    game_mode: str  # BLOCKK BLAST or COLOUR CRUSH
+    game_mode: str
     lines_cleared: int
     combo_count: int
     level_reached: int
@@ -103,32 +126,28 @@ class RoundSubmitRequest(BaseModel):
     timestamp: int
     signature: str
 
-
 class AdImpressionRequest(BaseModel):
     uid: Optional[str] = None
     network_name: str
-    ad_type: str  # entry, reveal, retry, banner
+    ad_type: str
     revenue_inr: float = 0.0
     is_blank: bool = False
-
 
 class RedeemRequest(BaseModel):
     uid: str
     brand_name: str
     tier_id: int
 
-
 class AdminLoginRequest(BaseModel):
-    email: str
-    password: str
-    pin: str
-
+    email: Optional[str] = ""
+    password: Optional[str] = ""
+    pin: str = ""
+    device_info: Optional[str] = "Unknown Device"
 
 class ReserveAdjustRequest(BaseModel):
-    entry_type: str  # topup or adjustment
+    entry_type: str
     amount: int
     note: str = "Admin Reserve Update"
-
 
 class ConfigUpdateRequest(BaseModel):
     coins_per_line: Optional[int] = None
@@ -147,28 +166,23 @@ class ConfigUpdateRequest(BaseModel):
     winner_proof_image_url: Optional[str] = None
     inactive_push_template: Optional[str] = None
 
-
 class BrandCreateRequest(BaseModel):
     name: str
     logo_url: str
-
 
 class TierCreateRequest(BaseModel):
     title: str
     rupee_value: float
 
-
 class RedeemApproveRequest(BaseModel):
-    status: str  # approved or rejected
+    status: str
     gift_code: Optional[str] = ""
     gift_pdf_url: Optional[str] = ""
-
 
 class BlockUserRequest(BaseModel):
     uid: str
     block: bool
     reason: Optional[str] = "Manual Admin Block"
-
 
 class AdNetworkUpdateRequest(BaseModel):
     id: Optional[int] = None
@@ -180,7 +194,6 @@ class AdNetworkUpdateRequest(BaseModel):
     priority: int = 1
     is_active: bool = True
 
-
 # -------------------- AUTH HELPER --------------------
 async def verify_admin(x_admin_token: Optional[str] = Header(None)):
     if not x_admin_token:
@@ -191,12 +204,10 @@ async def verify_admin(x_admin_token: Optional[str] = Header(None)):
             raise HTTPException(status_code=401, detail="Invalid or expired admin session")
     return True
 
-
 # -------------------- PUBLIC & GAME ENDPOINTS --------------------
 @app.get("/")
 async def health():
     return {"status": "online", "app": "CubeGrid: Block Puzzle", "publisher": "Yash Entertainments"}
-
 
 @app.get("/api/config")
 async def get_config():
@@ -222,7 +233,6 @@ async def get_config():
         "tiers": tiers,
         "ad_networks": ads,
     }
-
 
 @app.post("/api/auth/login")
 async def auth_login(req: AuthRequest):
@@ -251,17 +261,14 @@ async def auth_login(req: AuthRequest):
         user = dict(await conn.fetchrow("SELECT * FROM users WHERE uid = $1", req.uid))
         return {"user": user}
 
-
 @app.post("/api/user/delete")
 async def delete_user_account(uid: str):
     async with db_pool.acquire() as conn:
         await conn.execute("UPDATE users SET status = 'deleted', fcm_token = NULL WHERE uid = $1", uid)
     return {"status": "deleted"}
 
-
 @app.post("/api/game/submit-round")
 async def submit_round(req: RoundSubmitRequest):
-    # Anti-Cheat SECURITY25 checks
     raw_sig = f"{req.uid}:{req.game_mode}:{req.lines_cleared}:{req.level_reached}:{req.timestamp}"
     if not verify_hmac(raw_sig, req.signature):
         raise HTTPException(status_code=403, detail="Invalid round signature")
@@ -279,7 +286,6 @@ async def submit_round(req: RoundSubmitRequest):
             base_pct = float(cfg["base_user_pct"])
             skill_pct = float(cfg["skill_user_pct"])
 
-            # 35% Base Coins + 5% Skill Bonus Calculation
             base_coins = req.lines_cleared * coins_per_line
             efficiency = min(1.0, req.lines_cleared / max(1, req.moves_used))
             combo_factor = min(1.0, req.combo_count / 10.0)
@@ -292,7 +298,6 @@ async def submit_round(req: RoundSubmitRequest):
             house_balance = int(cfg["house_reserve_coins"])
             new_user_coins = int(user["m_coins"]) + earned_coins
 
-            # UPDATE10 Impossible Coins Guard: Auto-Block if user coins exceed House Reserve
             if new_user_coins > house_balance:
                 await conn.execute(
                     "UPDATE users SET status = 'blocked', block_reason = 'Auto-blocked: Coins exceeded House Reserve' WHERE uid = $1",
@@ -300,7 +305,6 @@ async def submit_round(req: RoundSubmitRequest):
                 )
                 raise HTTPException(status_code=403, detail="Account auto-blocked due to abnormal coin balance")
 
-            # Deduct from House Reserve double-entry ledger
             new_house_balance = house_balance - earned_coins
             await conn.execute("UPDATE app_config SET house_reserve_coins = $1 WHERE id = 1", new_house_balance)
             if earned_coins > 0:
@@ -309,7 +313,6 @@ async def submit_round(req: RoundSubmitRequest):
                     -earned_coins, new_house_balance, req.uid, f"{req.game_mode} L{req.level_reached}"
                 )
 
-            # Verify referral on first completed game
             ref_awarded = 0
             if not user["referral_verified"] and user["referred_by"] and (user["games_played"] + 1) >= 1:
                 referrer = await conn.fetchrow("SELECT * FROM users WHERE referral_code = $1 AND status = 'active'", user["referred_by"])
@@ -352,7 +355,6 @@ async def submit_round(req: RoundSubmitRequest):
         "referral_awarded": ref_awarded
     }
 
-
 @app.post("/api/ads/track")
 async def track_ad(req: AdImpressionRequest):
     d = today_ist()
@@ -379,12 +381,10 @@ async def track_ad(req: AdImpressionRequest):
             )
     return {"logged": True}
 
-
 @app.post("/api/ads/blank")
 async def log_blank_ad(req: AdImpressionRequest):
     req.is_blank = True
     return await track_ad(req)
-
 
 @app.get("/api/leaderboard")
 async def get_leaderboard():
@@ -394,7 +394,6 @@ async def get_leaderboard():
         )
     return {"top_10": [dict(r) for r in rows]}
 
-
 @app.get("/api/user/{uid}/stats")
 async def get_user_stats(uid: str):
     async with db_pool.acquire() as conn:
@@ -403,7 +402,6 @@ async def get_user_stats(uid: str):
             raise HTTPException(status_code=404, detail="User not found")
         gifts = await conn.fetch("SELECT * FROM redeem_requests WHERE user_uid = $1 ORDER BY created_at DESC", uid)
     return {"user": dict(user), "gifts": [dict(g) for g in gifts]}
-
 
 @app.post("/api/gifts/redeem")
 async def redeem_voucher(req: RedeemRequest):
@@ -425,7 +423,6 @@ async def redeem_voucher(req: RedeemRequest):
             if int(user["m_coins"]) < required_coins:
                 raise HTTPException(status_code=400, detail="Insufficient M Coins for this voucher")
 
-            # Reset user progress back to beginning & return coins to House Reserve
             unlock_time = now_ist() + timedelta(days=7)
             await conn.execute(
                 "UPDATE users SET m_coins = 0, redeemed_coins = redeemed_coins + $1 WHERE uid = $2",
@@ -460,29 +457,44 @@ async def redeem_voucher(req: RedeemRequest):
         "unlock_at_ist": unlock_time.isoformat()
     }
 
-
-# -------------------- OWNER ADMIN PANEL (ADMIN25) --------------------
+# -------------------- OWNER ADMIN PANEL (ADMIN25 + UPDATE2) --------------------
 @app.post("/api/admin/login")
-async def admin_login(req: AdminLoginRequest):
-    lock_key = "admin_lockout"
-    fail_key = "admin_fails"
-    if redis_client and await redis_client.exists(lock_key):
-        raise HTTPException(status_code=429, detail="Admin locked for 24 hours due to 5 failed attempts")
+async def admin_login(req: AdminLoginRequest, background_tasks: BackgroundTasks):
+    env_email = os.getenv("ADMIN_EMAIL", "yashentertainmentgamingzone@gmail.com").strip().lower()
+    env_pass = os.getenv("ADMIN_PASSWORD", "Admin@2026").strip()
+    env_pin = os.getenv("ADMIN_PIN", "135790").strip()
 
-    if req.email != ADMIN_EMAIL or req.password != ADMIN_PASSWORD or req.pin != ADMIN_PIN:
-        if redis_client:
-            fails = await redis_client.incr(fail_key)
-            await redis_client.expire(fail_key, 86400)
-            if fails >= 5:
-                await redis_client.setex(lock_key, 86400, "1")
-        raise HTTPException(status_code=401, detail="Invalid Admin credentials or Secret PIN")
+    in_email = (req.email or "").strip().lower()
+    in_pass = (req.password or "").strip()
+    in_pin = (req.pin or "").strip()
+
+    if in_email != env_email or in_pass != env_pass or in_pin != env_pin:
+        background_tasks.add_task(
+            send_security_alert_email,
+            in_email or "(No Email Sent)",
+            in_pin,
+            req.device_info or "Unknown Device",
+        )
+        if not in_email or not in_pass:
+            raise HTTPException(
+                status_code=401,
+                detail="Old PIN-only screen detected. Update mobile app to 3-field Admin Login.",
+            )
+        if in_email != env_email:
+            raise HTTPException(status_code=401, detail="Admin Email mismatch")
+        if in_pass != env_pass:
+            raise HTTPException(status_code=401, detail="Admin Password mismatch")
+        raise HTTPException(status_code=401, detail="Secret PIN mismatch")
 
     token = secrets.token_urlsafe(32)
     if redis_client:
-        await redis_client.delete(fail_key)
-        await redis_client.setex(f"admin_token:{token}", 43200, "1")
-    return {"admin_token": token}
+        try:
+            await redis_client.delete("admin_lockout", "admin_fails")
+            await redis_client.setex(f"admin_token:{token}", 43200, "1")
+        except Exception as e:
+            print(f"[REDIS WARNING] {e}")
 
+    return {"success": True, "token": token, "admin_token": token}
 
 @app.get("/api/admin/overview", dependencies=[Depends(verify_admin)])
 async def admin_overview():
@@ -520,7 +532,6 @@ async def admin_overview():
         "ad_networks": ads,
     }
 
-
 @app.get("/api/admin/users", dependencies=[Depends(verify_admin)])
 async def admin_users(page: int = 1, limit: int = 50, status: Optional[str] = None):
     offset = (page - 1) * limit
@@ -536,7 +547,6 @@ async def admin_users(page: int = 1, limit: int = 50, status: Optional[str] = No
             rows = await conn.fetch("SELECT * FROM users ORDER BY m_coins DESC LIMIT $1 OFFSET $2", limit, offset)
     return {"users": [dict(r) for r in rows], "page": page}
 
-
 @app.post("/api/admin/block-user", dependencies=[Depends(verify_admin)])
 async def admin_block_user(req: BlockUserRequest):
     new_status = "blocked" if req.block else "active"
@@ -546,7 +556,6 @@ async def admin_block_user(req: BlockUserRequest):
             new_status, req.reason if req.block else None, req.uid
         )
     return {"uid": req.uid, "status": new_status}
-
 
 @app.post("/api/admin/reserve", dependencies=[Depends(verify_admin)])
 async def admin_adjust_reserve(req: ReserveAdjustRequest):
@@ -561,7 +570,6 @@ async def admin_adjust_reserve(req: ReserveAdjustRequest):
             )
     return {"house_reserve_coins": new_bal}
 
-
 @app.post("/api/admin/config", dependencies=[Depends(verify_admin)])
 async def admin_update_config(req: ConfigUpdateRequest):
     updates = {k: v for k, v in req.dict().items() if v is not None}
@@ -573,13 +581,11 @@ async def admin_update_config(req: ConfigUpdateRequest):
         await conn.execute(f"UPDATE app_config SET {set_clauses} WHERE id = 1", *values)
     return {"updated": True}
 
-
 @app.post("/api/admin/brands", dependencies=[Depends(verify_admin)])
 async def admin_add_brand(req: BrandCreateRequest):
     async with db_pool.acquire() as conn:
         await conn.execute("INSERT INTO voucher_brands (name, logo_url) VALUES ($1, $2)", req.name, req.logo_url)
     return {"added": True}
-
 
 @app.post("/api/admin/tiers", dependencies=[Depends(verify_admin)])
 async def admin_add_tier(req: TierCreateRequest):
@@ -587,7 +593,6 @@ async def admin_add_tier(req: TierCreateRequest):
         next_num = await conn.fetchval("SELECT COALESCE(MAX(tier_number), 0) + 1 FROM voucher_tiers")
         await conn.execute("INSERT INTO voucher_tiers (tier_number, title, rupee_value) VALUES ($1, $2, $3)", next_num, req.title, req.rupee_value)
     return {"added": True}
-
 
 @app.post("/api/admin/redeem/{request_id}", dependencies=[Depends(verify_admin)])
 async def admin_process_redeem(request_id: int, req: RedeemApproveRequest):
@@ -597,7 +602,6 @@ async def admin_process_redeem(request_id: int, req: RedeemApproveRequest):
             req.status, req.gift_code, req.gift_pdf_url, request_id
         )
     return {"processed": True}
-
 
 @app.post("/api/admin/ad-networks", dependencies=[Depends(verify_admin)])
 async def admin_save_ad_network(req: AdNetworkUpdateRequest):
@@ -619,3 +623,4 @@ async def admin_save_ad_network(req: AdNetworkUpdateRequest):
                 req.network_name, req.app_id, req.banner_id, req.interstitial_id, req.rewarded_id, req.priority, req.is_active
             )
     return {"saved": True}
+
