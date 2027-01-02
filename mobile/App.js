@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, StatusBar, TouchableOpacity, TextInput,
-  Modal, Image, SafeAreaView, ActivityIndicator, Alert
+  Modal, Image, SafeAreaView, ActivityIndicator, Alert, Platform
 } from 'react-native';
 import { api, storage } from './src/services/api';
 import { DEFAULT_CONFIG, COLORS } from './src/config/constants';
@@ -11,6 +11,8 @@ import Modals from './src/components/Modals';
 
 const GameScreen = React.lazy(() => import('./src/screens/GameScreen'));
 const AdminScreen = React.lazy(() => import('./src/screens/AdminScreen'));
+
+const RENDER_API_URL = 'https://onrender.com';
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
@@ -28,6 +30,9 @@ export default function App() {
   const [referralCode, setReferralCode] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
+  // 3-Field Owner Admin Login States (UPDATE2)
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
 
@@ -160,19 +165,44 @@ export default function App() {
     });
   };
 
+  // 3-Field Owner Admin Verification (Admin Email + Password + 6-Digit PIN)
   const handleVerifyAdminPin = async () => {
-    if (!pinInput.trim()) return;
+    const cleanEmail = adminEmail.trim();
+    const cleanPass = adminPassword.trim();
+    const cleanPin = pinInput.trim();
+
+    if (!cleanEmail || !cleanPass || !cleanPin) {
+      Alert.alert('అవసరం', 'Admin Email, Admin Password, మరియు 6-Digit Secret PIN నమోదు చేయండి.');
+      return;
+    }
+
     setPinLoading(true);
     try {
-      const res = await api.verifyAdminPin(pinInput.trim());
-      if (res?.token) {
-        await storage.saveAdminToken(res.token);
-        setPinInput('');
-        setActiveModal(null);
-        setScreen('admin');
+      const response = await fetch(`${RENDER_API_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPass,
+          pin: cleanPin,
+          device_info: `${Platform.OS} ${Platform.Version}`,
+        }),
+      });
+      const res = await response.json();
+      const validToken = res?.admin_token || res?.token;
+
+      if (!response.ok || !validToken) {
+        throw new Error(res?.detail || 'తప్పు Admin వివరాలు లేదా Secret PIN.');
       }
+
+      await storage.saveAdminToken(validToken);
+      setAdminEmail('');
+      setAdminPassword('');
+      setPinInput('');
+      setActiveModal(null);
+      setScreen('admin');
     } catch (err) {
-      Alert.alert('ప్రవేశం నిరాకరించబడింది', err.message || 'తప్పు Owner PIN.');
+      Alert.alert('ప్రవేశం నిరాకరించబడింది', err.message || 'తప్పు Owner Admin వివరాలు.');
     } finally {
       setPinLoading(false);
     }
@@ -347,6 +377,7 @@ export default function App() {
         </View>
       </Modal>
 
+      {/* 3-Field Owner Admin Login Modal (UPDATE2) */}
       <Modal visible={activeModal === 'pin'} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <View style={styles.pinCard}>
@@ -354,17 +385,38 @@ export default function App() {
               <Text style={styles.closeXText}>✕</Text>
             </TouchableOpacity>
             <Text style={styles.pinTitle}>Owner Admin Access</Text>
-            <Text style={styles.pinSub}>Secret Owner PIN నమోదు చేయండి (5 తప్పు ప్రయత్నాలు = 24h లాక్)</Text>
+            <Text style={styles.pinSub}>Admin Email, Password & 6-Digit Secret PIN నమోదు చేయండి</Text>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Admin Email"
+              placeholderTextColor="#6B7280"
+              autoCapitalize="none"
+              keyboardType="email-address"
+              value={adminEmail}
+              onChangeText={setAdminEmail}
+            />
+
+            <TextInput
+              style={styles.input}
+              placeholder="Admin Password"
+              placeholderTextColor="#6B7280"
+              secureTextEntry
+              value={adminPassword}
+              onChangeText={setAdminPassword}
+            />
+
             <TextInput
               style={styles.pinInput}
               placeholder="••••••"
               placeholderTextColor="#6B7280"
               secureTextEntry
               keyboardType="number-pad"
-              maxLength={8}
+              maxLength={6}
               value={pinInput}
               onChangeText={setPinInput}
             />
+
             <TouchableOpacity style={styles.loginBtn} onPress={handleVerifyAdminPin} disabled={pinLoading}>
               {pinLoading ? <ActivityIndicator color="#05070D" /> : <Text style={styles.loginBtnText}>UNLOCK ADMIN PANEL</Text>}
             </TouchableOpacity>
@@ -526,3 +578,5 @@ const styles = StyleSheet.create({
   },
   closeXText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
 });
+
+
