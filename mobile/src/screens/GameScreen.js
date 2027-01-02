@@ -1,488 +1,802 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity, Modal, Alert
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Dimensions,
+  Animated,
+  Modal,
+  Vibration,
 } from 'react-native';
 import { api } from '../services/api';
-import { DEFAULT_VOUCHERS, calculateRequiredCoins } from '../config/constants';
 
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const GRID_SIZE = 8;
+const BOARD_PADDING = 14;
+const CELL_SIZE = Math.floor((SCREEN_WIDTH - BOARD_PADDING * 2 - 20) / GRID_SIZE);
 
-const BLOCK_COLORS = ['#38BDF8', '#FACC15', '#F43F5E', '#4ADE80', '#A855F7'];
-const GEM_COLORS = ['#E879F9', '#22D3EE', '#FB923C', '#A3E635', '#F43F5E', '#FACC15'];
+const BLOCK_3D_STYLES = [
+  { main: '#00E5FF', top: '#84FFFF', side: '#00B8D4', bottom: '#006064', gloss: '#E0F7FA' },
+  { main: '#FF2A85', top: '#FF80AB', side: '#C51162', bottom: '#880E4F', gloss: '#FCE4EC' },
+  { main: '#FFD600', top: '#FFFF8D', side: '#FBC02D', bottom: '#F57F17', gloss: '#FFFDE7' },
+  { main: '#00E676', top: '#B9F6CA', side: '#00C853', bottom: '#1B5E20', gloss: '#E8F5E9' },
+  { main: '#AA00FF', top: '#EA80FC', side: '#7B1FA2', bottom: '#4A148C', gloss: '#F3E5F5' },
+  { main: '#FF6D00', top: '#FFD180', side: '#E65100', bottom: '#BF360C', gloss: '#FFF3E0' },
+];
+
+const CRYSTAL_3D_STYLES = [
+  { main: '#FF1744', top: '#FF8A80', side: '#D50000', bottom: '#7F0000', core: '#FF80AB' },
+  { main: '#2979FF', top: '#82B1FF', side: '#2962FF', bottom: '#0D47A1', core: '#80D8FF' },
+  { main: '#00E676', top: '#B9F6CA', side: '#00C853', bottom: '#1B5E20', core: '#A7FFEB' },
+  { main: '#FFD600', top: '#FFFF8D', side: '#FBC02D', bottom: '#F57F17', core: '#FFF9C4' },
+  { main: '#D500F9', top: '#EA80FC', side: '#AA00FF', bottom: '#4A148C', core: '#F3E5F5' },
+  { main: '#00E5FF', top: '#84FFFF', side: '#00B8D4', bottom: '#006064', core: '#E0F7FA' },
+];
 
 const SHAPES = [
-  { id: 'single', cells: [[0, 0]], colorIdx: 0 },
-  { id: 'h2', cells: [[0, 0], [0, 1]], colorIdx: 1 },
-  { id: 'v2', cells: [[0, 0], [1, 0]], colorIdx: 2 },
-  { id: 'h3', cells: [[0, 0], [0, 1], [0, 2]], colorIdx: 3 },
-  { id: 'sq', cells: [[0, 0], [0, 1], [1, 0], [1, 1]], colorIdx: 4 },
-  { id: 'l3', cells: [[0, 0], [1, 0], [1, 1]], colorIdx: 0 },
+  [[1]],
+  [[1, 1]],
+  [[1], [1]],
+  [[1, 1, 1]],
+  [[1], [1], [1]],
+  [[1, 1], [1, 1]],
+  [[1, 0], [1, 0], [1, 1]],
+  [[1, 1, 1], [0, 1, 0]],
+  [[1, 1, 1, 1]],
+];
+
+const DEFAULT_TIERS = [
+  { id: 'v1', title: 'E-Gift Voucher 1', rupee_value: 10, target_coins: 1000 },
+  { id: 'v2', title: 'E-Gift Voucher 2', rupee_value: 100, target_coins: 10000 },
+  { id: 'v3', title: 'E-Gift Voucher 3', rupee_value: 500, target_coins: 50000 },
+  { id: 'v4', title: 'E-Gift Voucher 4', rupee_value: 1500, target_coins: 150000 },
+  { id: 'v5', title: 'E-Gift Voucher 5', rupee_value: 5000, target_coins: 500000 },
+  { id: 'v6', title: 'E-Gift Voucher 6', rupee_value: 10000, target_coins: 1000000 },
 ];
 
 function createEmptyGrid() {
-  return Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(null));
+  return Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(0));
 }
 
-function createJewelGrid() {
+function createCrystalGrid() {
   return Array.from({ length: GRID_SIZE }, () =>
-    Array.from({ length: GRID_SIZE }, () => Math.floor(Math.random() * GEM_COLORS.length))
+    Array.from({ length: GRID_SIZE }, () => Math.floor(Math.random() * 6) + 1)
   );
 }
 
 function randomTray() {
-  return [0, 1, 2].map((slot) => {
-    const base = SHAPES[Math.floor(Math.random() * SHAPES.length)];
-    return { ...base, uid: `${Date.now()}-${slot}-${Math.random()}`, used: false };
-  });
+  return [0, 1, 2].map((idx) => ({
+    id: `${Date.now()}_${idx}_${Math.random()}`,
+    matrix: SHAPES[Math.floor(Math.random() * SHAPES.length)],
+    colorIdx: Math.floor(Math.random() * BLOCK_3D_STYLES.length) + 1,
+    used: false,
+  }));
 }
+
+const Realistic3DCell = React.memo(({ val, isCrystal, isSelected, size }) => {
+  if (!val) {
+    return <View style={[styles.emptyCell, { width: size, height: size }]} />;
+  }
+
+  if (isCrystal) {
+    const gem = CRYSTAL_3D_STYLES[(val - 1) % CRYSTAL_3D_STYLES.length];
+    return (
+      <View
+        style={[
+          styles.crystalOuter,
+          {
+            width: size - 2,
+            height: size - 2,
+            backgroundColor: gem.main,
+            borderTopColor: gem.top,
+            borderLeftColor: gem.top,
+            borderRightColor: gem.side,
+            borderBottomColor: gem.bottom,
+            transform: [{ scale: isSelected ? 1.12 : 1 }],
+          },
+          isSelected && styles.selectedGlow,
+        ]}
+      >
+        <View
+          style={[
+            styles.crystalFacet,
+            {
+              backgroundColor: gem.core,
+              borderTopColor: gem.top,
+              borderBottomColor: gem.bottom,
+            },
+          ]}
+        />
+        <View style={styles.crystalSparkle} />
+      </View>
+    );
+  }
+
+  const cube = BLOCK_3D_STYLES[(val - 1) % BLOCK_3D_STYLES.length];
+  return (
+    <View
+      style={[
+        styles.cubeOuter,
+        {
+          width: size - 2,
+          height: size - 2,
+          backgroundColor: cube.main,
+          borderTopColor: cube.top,
+          borderLeftColor: cube.top,
+          borderRightColor: cube.side,
+          borderBottomColor: cube.bottom,
+        },
+      ]}
+    >
+      <View style={[styles.cubeSpecular, { backgroundColor: cube.gloss }]} />
+      <View style={[styles.cubeInnerBevel, { borderColor: cube.top }]} />
+    </View>
+  );
+});
 
 export default function GameScreen({
   user,
   config,
-  mode,
+  mode = 'BLOCKK BLAST',
   triggerTimedAd,
   onExitToDashboard,
   onUserUpdated,
 }) {
-  const isBlockMode = mode === 'BLOCKK BLAST';
-  const coinsPerLine = Number(config?.coins_per_line || 10);
+  const isCrystalMode = mode === 'COLOUR CRUSH';
+  const coinsPerLine = Number(config?.config?.coins_per_line ?? config?.coins_per_line ?? 10);
 
-  // Strict Score-Gated Level System (UPDATE6 & UPDATE7)
+  const [grid, setGrid] = useState(() =>
+    isCrystalMode ? createCrystalGrid() : createEmptyGrid()
+  );
+  const [tray, setTray] = useState(() => randomTray());
+  const [selectedPiece, setSelectedPiece] = useState(0);
+  const [selectedCell, setSelectedCell] = useState(null);
+
+  const [timeLeft, setTimeLeft] = useState(90);
+  const [paused, setPaused] = useState(false);
   const [level, setLevel] = useState(1);
   const [score, setScore] = useState(0);
   const [sessionCoins, setSessionCoins] = useState(0);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [roundOver, setRoundOver] = useState(false);
+  const [combo, setCombo] = useState(0);
+  const [floatingBanner, setFloatingBanner] = useState(null);
+  const [roundOverModal, setRoundOverModal] = useState(false);
+  const [roundResult, setRoundResult] = useState({
+    score: 0,
+    earnedCoins: 0,
+    lines: 0,
+    level: 1,
+  });
 
-  // BLOCKK BLAST State
-  const [blockGrid, setBlockGrid] = useState(createEmptyGrid);
-  const [tray, setTray] = useState(randomTray);
-  const [selectedPieceIdx, setSelectedPieceIdx] = useState(0);
+  const shakeAnim = useRef(new Animated.Value(0)).current;
+  const bannerAnim = useRef(new Animated.Value(0)).current;
+  const avatarSlideAnim = useRef(new Animated.Value(0)).current;
+  const revealAvatarAnim = useRef(new Animated.Value(0)).current;
 
-  // COLOUR CRUSH State
-  const [jewelGrid, setJewelGrid] = useState(createJewelGrid);
-  const [selectedCell, setSelectedCell] = useState(null);
+  const shatterPool = useRef(
+    Array.from({ length: 18 }, (_, i) => {
+      const angle = (Math.PI * 2 * i) / 18;
+      return {
+        dx: Math.cos(angle) * (50 + (i % 3) * 28),
+        dy: Math.sin(angle) * (50 + (i % 3) * 28),
+        anim: new Animated.Value(0),
+        color: ['#FFD600', '#00E5FF', '#FF1744', '#00E676', '#D500F9'][i % 5],
+      };
+    })
+  ).current;
 
-  const levelTargetPoints = level * 300;
-  const liveTotalCoins = Number(user?.m_coins || 0) + sessionCoins;
+  const statsRef = useRef({
+    score: 0,
+    coins: 0,
+    lines: 0,
+    combo: 0,
+    moves: 0,
+    level: 1,
+    finished: false,
+  });
 
-  const vouchers = config?.vouchers?.length ? config.vouchers : DEFAULT_VOUCHERS;
-  const ecpm = config?.live_ecpm || 100;
+  const levelTargetScore = level * 300;
+  const baseCoins = Number(user?.m_coins ?? user?.coins ?? 0);
+  const liveTotalCoins = baseCoins + sessionCoins;
 
-  // Live Top Avatar Progress Bar synced across gameplay (UPDATE7)
-  const { activeVoucher, activeIndex, progressPct } = useMemo(() => {
-    let idx = 0;
-    for (let i = 0; i < vouchers.length; i++) {
-      const req = calculateRequiredCoins(vouchers[i].amount, ecpm);
-      if (liveTotalCoins < req) {
-        idx = i;
-        break;
-      }
-      if (i === vouchers.length - 1) idx = i;
-    }
-    const target = vouchers[idx];
-    const reqCoins = Math.max(1, calculateRequiredCoins(target.amount, ecpm));
-    const pct = Math.min(100, Math.floor((liveTotalCoins / reqCoins) * 100));
-    return { activeVoucher: target, activeIndex: idx, progressPct: pct };
-  }, [vouchers, ecpm, liveTotalCoins]);
+  const rawTiers =
+    Array.isArray(config?.tiers) && config.tiers.length > 0
+      ? config.tiers
+      : DEFAULT_TIERS;
+
+  const tiers = rawTiers.slice(0, 6).map((t, i) => ({
+    id: t.id || `v${i + 1}`,
+    title: t.title || t.tier || `E-Gift Voucher ${i + 1}`,
+    rupees: Number(t.rupee_value ?? t.amount ?? DEFAULT_TIERS[i]?.rupee_value ?? 100),
+    targetCoins: Number(t.target_coins || DEFAULT_TIERS[i]?.target_coins || 10000),
+  }));
+
+  const activeTier =
+    tiers.find((t) => liveTotalCoins < t.targetCoins) || tiers[tiers.length - 1];
+  const prevTierIdx = tiers.findIndex((t) => t.id === activeTier.id) - 1;
+  const floorCoins = prevTierIdx >= 0 ? tiers[prevTierIdx].targetCoins : 0;
+  const trackRatio = Math.min(
+    1,
+    Math.max(0, (liveTotalCoins - floorCoins) / Math.max(activeTier.targetCoins - floorCoins, 1))
+  );
 
   useEffect(() => {
-    if (paused || roundOver) return;
-    const t = setInterval(() => setElapsedSec((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, [paused, roundOver]);
+    Animated.timing(avatarSlideAnim, {
+      toValue: trackRatio,
+      duration: 500,
+      useNativeDriver: false,
+    }).start();
+  }, [trackRatio, avatarSlideAnim]);
 
-  // Strict Score-Gated Level-Up check (UPDATE6 & UPDATE7)
-  useEffect(() => {
-    if (score >= levelTargetPoints) {
-      setLevel((lv) => lv + 1);
-    }
-  }, [score, levelTargetPoints]);
+  const triggerJuice = (title, bonusSec = 0) => {
+    setFloatingBanner({ id: Date.now(), title, bonusSec });
 
-  const formatTime = (s) => {
-    const mins = Math.floor(s / 60);
-    const secs = s % 60;
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    shakeAnim.setValue(0);
+    Animated.sequence([
+      Animated.timing(shakeAnim, { toValue: 7, duration: 40, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: -7, duration: 40, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: 4, duration: 35, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: 0, duration: 35, useNativeDriver: true }),
+    ]).start();
+
+    bannerAnim.setValue(0);
+    Animated.sequence([
+      Animated.spring(bannerAnim, { toValue: 1, friction: 5, tension: 110, useNativeDriver: true }),
+      Animated.timing(bannerAnim, { toValue: 2, duration: 450, useNativeDriver: true }),
+    ]).start();
+
+    shatterPool.forEach((p) => p.anim.setValue(0));
+    Animated.parallel(
+      shatterPool.map((p) =>
+        Animated.timing(p.anim, {
+          toValue: 1,
+          duration: 440,
+          useNativeDriver: true,
+        })
+      )
+    ).start();
   };
 
-  // ================= BLOCKK BLAST LOGIC =================
-  const canPlacePiece = (grid, piece, r, c) => {
-    if (!piece || piece.used) return false;
-    for (const [dr, dc] of piece.cells) {
-      const nr = r + dr;
-      const nc = c + dc;
-      if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) return false;
-      if (grid[nr][nc] !== null) return false;
+  const finishRound = useCallback(async () => {
+    if (statsRef.current.finished) return;
+    statsRef.current.finished = true;
+
+    const finalScore = statsRef.current.score;
+    const finalCoins = statsRef.current.coins;
+    const finalLines = statsRef.current.lines;
+    const finalLevel = statsRef.current.level;
+
+    try {
+      if (api?.submitRound && (user?.uid || user?.id)) {
+        const res = await api.submitRound({
+          uid: user.uid || user.id,
+          game_mode: mode,
+          lines_cleared: finalLines,
+          combo_count: statsRef.current.combo,
+          level_reached: finalLevel,
+          moves_used: Math.max(1, statsRef.current.moves),
+          duration_sec: 90,
+        });
+        if (res && onUserUpdated) {
+          onUserUpdated({
+            ...user,
+            m_coins: res.total_m_coins ?? baseCoins + (res.earned_coins ?? finalCoins),
+          });
+        }
+      } else if (onUserUpdated) {
+        onUserUpdated({ ...user, m_coins: baseCoins + finalCoins });
+      }
+    } catch (_) {
+      if (onUserUpdated) {
+        onUserUpdated({ ...user, m_coins: baseCoins + finalCoins });
+      }
+    }
+
+    const revealFlow = () => {
+      setRoundResult({
+        score: finalScore,
+        earnedCoins: finalCoins,
+        lines: finalLines,
+        level: finalLevel,
+      });
+      setRoundOverModal(true);
+      revealAvatarAnim.setValue(0);
+      Animated.timing(revealAvatarAnim, {
+        toValue: trackRatio,
+        duration: 900,
+        useNativeDriver: false,
+      }).start();
+    };
+
+    if (triggerTimedAd) {
+      triggerTimedAd('post_round', revealFlow);
+    } else {
+      revealFlow();
+    }
+  }, [user, mode, baseCoins, onUserUpdated, triggerTimedAd, trackRatio, revealAvatarAnim]);
+
+  useEffect(() => {
+    if (paused || roundOverModal) return;
+    const interval = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          finishRound();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [paused, roundOverModal, finishRound]);
+
+  const applyScoreAndLevel = (gainedPts, clearedCount, newStreak) => {
+    statsRef.current.score += gainedPts;
+    statsRef.current.lines += clearedCount;
+    statsRef.current.combo = newStreak;
+
+    const gainedCoins = clearedCount * coinsPerLine * Math.max(1, newStreak);
+    statsRef.current.coins += gainedCoins;
+
+    const bonusSec = clearedCount >= 2 ? 3 : newStreak >= 2 ? 2 : 0;
+    if (bonusSec > 0) {
+      setTimeLeft((t) => Math.min(120, t + bonusSec));
+    }
+
+    if (statsRef.current.score >= statsRef.current.level * 300) {
+      statsRef.current.level += 1;
+      setLevel(statsRef.current.level);
+      setTimeLeft((t) => Math.min(120, t + 3));
+      triggerJuice(`LEVEL ${statsRef.current.level} UNLOCKED!`, 3);
+    } else if (clearedCount > 0) {
+      triggerJuice(
+        clearedCount >= 2
+          ? `ULTRA ${clearedCount}X BLAST!`
+          : `COMBO x${Math.max(1, newStreak)}!`,
+        bonusSec
+      );
+    }
+
+    setScore(statsRef.current.score);
+    setSessionCoins(statsRef.current.coins);
+    setCombo(newStreak);
+  };
+
+  const canPlaceShape = (board, shape, r0, c0) => {
+    for (let r = 0; r < shape.length; r++) {
+      for (let c = 0; c < shape[0].length; c++) {
+        if (shape[r][c]) {
+          const nr = r0 + r;
+          const nc = c0 + c;
+          if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE || board[nr][nc] !== 0) {
+            return false;
+          }
+        }
+      }
     }
     return true;
   };
 
-  const hasAnyValidMove = (grid, currentTray) => {
-    for (const piece of currentTray) {
-      if (piece.used) continue;
-      for (let r = 0; r < GRID_SIZE; r++) {
-        for (let c = 0; c < GRID_SIZE; c++) {
-          if (canPlacePiece(grid, piece, r, c)) return true;
+  const handleBlockkCellPress = (rIdx, cIdx) => {
+    if (paused || timeLeft <= 0) return;
+    const piece = tray[selectedPiece];
+    if (!piece || piece.used) return;
+
+    if (!canPlaceShape(grid, piece.matrix, rIdx, cIdx)) {
+      Vibration.vibrate(25);
+      return;
+    }
+
+    statsRef.current.moves += 1;
+    const next = grid.map((row) => [...row]);
+    let blocksPlaced = 0;
+
+    for (let r = 0; r < piece.matrix.length; r++) {
+      for (let c = 0; c < piece.matrix[0].length; c++) {
+        if (piece.matrix[r][c]) {
+          next[rIdx + r][cIdx + c] = piece.colorIdx;
+          blocksPlaced += 1;
         }
       }
     }
-    return false;
-  };
 
-  const handlePlaceBlock = (r, c) => {
-    if (paused || roundOver) return;
-    const piece = tray[selectedPieceIdx];
-    if (!canPlacePiece(blockGrid, piece, r, c)) return;
-
-    const nextGrid = blockGrid.map((row) => [...row]);
-    for (const [dr, dc] of piece.cells) {
-      nextGrid[r + dr][c + dc] = BLOCK_COLORS[piece.colorIdx];
-    }
-
-    // Check full rows & columns for line shatter
     const fullRows = [];
     const fullCols = [];
-    for (let i = 0; i < GRID_SIZE; i++) {
-      if (nextGrid[i].every((cell) => cell !== null)) fullRows.push(i);
-      let colFull = true;
-      for (let j = 0; j < GRID_SIZE; j++) {
-        if (nextGrid[j][i] === null) colFull = false;
-      }
-      if (colFull) fullCols.push(i);
+    for (let r = 0; r < GRID_SIZE; r++) {
+      if (next[r].every((v) => v !== 0)) fullRows.push(r);
+    }
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (next.every((row) => row[c] !== 0)) fullCols.push(c);
     }
 
-    fullRows.forEach((rowIdx) => {
-      for (let colIdx = 0; colIdx < GRID_SIZE; colIdx++) nextGrid[rowIdx][colIdx] = null;
+    fullRows.forEach((r) => {
+      for (let c = 0; c < GRID_SIZE; c++) next[r][c] = 0;
     });
-    fullCols.forEach((colIdx) => {
-      for (let rowIdx = 0; rowIdx < GRID_SIZE; rowIdx++) nextGrid[rowIdx][colIdx] = null;
+    fullCols.forEach((c) => {
+      for (let r = 0; r < GRID_SIZE; r++) next[r][c] = 0;
     });
 
-    const linesCleared = fullRows.length + fullCols.length;
-    const pointsGained = piece.cells.length * 10 + linesCleared * 100;
-    const coinsGained = linesCleared * coinsPerLine;
+    const cleared = fullRows.length + fullCols.length;
+    if (cleared > 0) {
+      const nextStreak = statsRef.current.combo + 1;
+      Vibration.vibrate(cleared >= 2 ? [0, 35, 30, 60] : 40);
+      applyScoreAndLevel(blocksPlaced * 10 + cleared * 100 * nextStreak, cleared, nextStreak);
+    } else {
+      Vibration.vibrate(12);
+      statsRef.current.combo = 0;
+      statsRef.current.score += blocksPlaced * 10;
+      setCombo(0);
+      setScore(statsRef.current.score);
+      if (statsRef.current.score >= statsRef.current.level * 300) {
+        statsRef.current.level += 1;
+        setLevel(statsRef.current.level);
+        setTimeLeft((t) => Math.min(120, t + 3));
+        triggerJuice(`LEVEL ${statsRef.current.level} UNLOCKED!`, 3);
+      }
+    }
 
-    setScore((s) => s + pointsGained);
-    if (coinsGained > 0) setSessionCoins((c) => c + coinsGained);
+    setGrid(next);
 
-    const updatedTray = tray.map((p, idx) =>
-      idx === selectedPieceIdx ? { ...p, used: true } : p
+    const updatedTray = tray.map((item, idx) =>
+      idx === selectedPiece ? { ...item, used: true } : item
     );
-    const nextTray = updatedTray.every((p) => p.used) ? randomTray() : updatedTray;
-    const nextIdx = nextTray.findIndex((p) => !p.used);
-
-    setBlockGrid(nextGrid);
-    setTray(nextTray);
-    setSelectedPieceIdx(nextIdx >= 0 ? nextIdx : 0);
-
-    if (!hasAnyValidMove(nextGrid, nextTray)) {
-      finishRound(sessionCoins + coinsGained, score + pointsGained);
+    if (updatedTray.every((p) => p.used)) {
+      setTray(randomTray());
+      setSelectedPiece(0);
+    } else {
+      setTray(updatedTray);
+      const nextIdx = updatedTray.findIndex((p) => !p.used);
+      if (nextIdx !== -1) setSelectedPiece(nextIdx);
     }
   };
 
-  // ================= COLOUR CRUSH LOGIC =================
-  const resolveMatches = (grid) => {
-    const toClear = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(false));
-    let matchedCount = 0;
-
-    // Horizontal 3+
+  const findCrystalMatches = (board) => {
+    const matched = new Set();
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE - 2; c++) {
-        const val = grid[r][c];
-        if (val !== null && val === grid[r][c + 1] && val === grid[r][c + 2]) {
-          toClear[r][c] = toClear[r][c + 1] = toClear[r][c + 2] = true;
+        const v = board[r][c];
+        if (v && board[r][c + 1] === v && board[r][c + 2] === v) {
+          matched.add(`${r},${c}`);
+          matched.add(`${r},${c + 1}`);
+          matched.add(`${r},${c + 2}`);
         }
       }
     }
-    // Vertical 3+
     for (let c = 0; c < GRID_SIZE; c++) {
       for (let r = 0; r < GRID_SIZE - 2; r++) {
-        const val = grid[r][c];
-        if (val !== null && val === grid[r + 1][c] && val === grid[r + 2][c]) {
-          toClear[r][c] = toClear[r + 1][c] = toClear[r + 2][c] = true;
+        const v = board[r][c];
+        if (v && board[r + 1][c] === v && board[r + 2][c] === v) {
+          matched.add(`${r},${c}`);
+          matched.add(`${r + 1},${c}`);
+          matched.add(`${r + 2},${c}`);
         }
       }
     }
-
-    const next = grid.map((row) => [...row]);
-    for (let r = 0; r < GRID_SIZE; r++) {
-      for (let c = 0; c < GRID_SIZE; c++) {
-        if (toClear[r][c]) {
-          next[r][c] = null;
-          matchedCount += 1;
-        }
-      }
-    }
-
-    // Gravity cascade refill
-    if (matchedCount > 0) {
-      for (let c = 0; c < GRID_SIZE; c++) {
-        const colVals = [];
-        for (let r = GRID_SIZE - 1; r >= 0; r--) {
-          if (next[r][c] !== null) colVals.push(next[r][c]);
-        }
-        for (let r = GRID_SIZE - 1; r >= 0; r--) {
-          const idx = GRID_SIZE - 1 - r;
-          next[r][c] =
-            idx < colVals.length
-              ? colVals[idx]
-              : Math.floor(Math.random() * GEM_COLORS.length);
-        }
-      }
-    }
-    return { next, matchedCount };
+    return matched;
   };
 
-  const handleJewelTap = (r, c) => {
-    if (paused || roundOver) return;
+  const handleCrystalPress = (r, c) => {
+    if (paused || timeLeft <= 0) return;
+
     if (!selectedCell) {
       setSelectedCell({ r, c });
+      Vibration.vibrate(10);
       return;
     }
-    const dr = Math.abs(selectedCell.r - r);
-    const dc = Math.abs(selectedCell.c - c);
-    if (dr + dc !== 1) {
+
+    const isAdj = Math.abs(selectedCell.r - r) + Math.abs(selectedCell.c - c) === 1;
+    if (!isAdj) {
       setSelectedCell({ r, c });
+      Vibration.vibrate(10);
       return;
     }
 
-    const swapped = jewelGrid.map((row) => [...row]);
-    const temp = swapped[r][c];
-    swapped[r][c] = swapped[selectedCell.r][selectedCell.c];
-    swapped[selectedCell.r][selectedCell.c] = temp;
+    statsRef.current.moves += 1;
+    const board = grid.map((row) => [...row]);
+    const tmp = board[selectedCell.r][selectedCell.c];
+    board[selectedCell.r][selectedCell.c] = board[r][c];
+    board[r][c] = tmp;
 
-    const { next, matchedCount } = resolveMatches(swapped);
-    setSelectedCell(null);
+    let cascadeWaves = 0;
+    let totalGems = 0;
 
-    if (matchedCount > 0) {
-      setJewelGrid(next);
-      const lineEquiv = Math.max(1, Math.floor(matchedCount / 3));
-      const pts = matchedCount * 25;
-      const earned = lineEquiv * coinsPerLine;
-      setScore((s) => s + pts);
-      setSessionCoins((cn) => cn + earned);
-    }
-  };
+    while (true) {
+      const matches = findCrystalMatches(board);
+      if (matches.size === 0) break;
 
-  // ================= ROUND OVER & AD SYNC =================
-  const finishRound = (finalSessionCoins, finalScore) => {
-    // 30s Post-Round Ad with "Wait, your score is revealing..." (UPDATE8)
-    triggerTimedAd('post_round', async () => {
-      setRoundOver(true);
-      try {
-        const res = await api.submitGameScore({
-          user_id: user.id,
-          mode,
-          score: finalScore,
-          coins_earned: finalSessionCoins,
-          duration_sec: elapsedSec,
-        });
-        if (res?.user && onUserUpdated) {
-          onUserUpdated(res.user);
+      cascadeWaves += 1;
+      totalGems += matches.size;
+
+      matches.forEach((key) => {
+        const [mr, mc] = key.split(',').map(Number);
+        board[mr][mc] = 0;
+      });
+
+      for (let col = 0; col < GRID_SIZE; col++) {
+        const colGems = [];
+        for (let row = GRID_SIZE - 1; row >= 0; row--) {
+          if (board[row][col] !== 0) colGems.push(board[row][col]);
         }
-      } catch (_) {}
-    });
+        while (colGems.length < GRID_SIZE) {
+          colGems.push(Math.floor(Math.random() * 6) + 1);
+        }
+        for (let row = GRID_SIZE - 1; row >= 0; row--) {
+          board[row][col] = colGems[GRID_SIZE - 1 - row];
+        }
+      }
+    }
+
+    if (cascadeWaves > 0) {
+      Vibration.vibrate(cascadeWaves >= 2 ? [0, 35, 30, 60] : 35);
+      setGrid(board);
+      applyScoreAndLevel(totalGems * 30 * cascadeWaves, cascadeWaves, cascadeWaves);
+    } else {
+      Vibration.vibrate(25);
+    }
+
+    setSelectedCell(null);
   };
 
-  const handleRetry = () => {
-    // 15s Retry Ad on "Try Again and Win More Coins" (UPDATE8)
-    triggerTimedAd('retry', () => {
-      setRoundOver(false);
+  const handleRetrySameGame = () => {
+    setRoundOverModal(false);
+    const startFresh = () => {
+      statsRef.current = {
+        score: 0,
+        coins: 0,
+        lines: 0,
+        combo: 0,
+        moves: 0,
+        level: 1,
+        finished: false,
+      };
       setScore(0);
       setSessionCoins(0);
-      setElapsedSec(0);
       setLevel(1);
-      setBlockGrid(createEmptyGrid());
+      setCombo(0);
+      setTimeLeft(90);
+      setGrid(isCrystalMode ? createCrystalGrid() : createEmptyGrid());
       setTray(randomTray());
-      setJewelGrid(createJewelGrid());
-    });
+      setSelectedCell(null);
+    };
+
+    if (triggerTimedAd) {
+      triggerTimedAd('retry', startFresh);
+    } else {
+      startFresh();
+    }
   };
 
-  const handleExitPress = () => {
-    Alert.alert('Exit Game', 'రౌండ్ ముగించి డాష్‌బోర్డ్‌కు వెళ్లాలనుకుంటున్నారా?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Finish & Exit',
-        onPress: () => finishRound(sessionCoins, score),
-      },
-    ]);
-  };
+  const avatarLeft = avatarSlideAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '88%'],
+  });
+  const avatarFill = avatarSlideAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['4%', '100%'],
+  });
+
+  const revealAvatarLeft = revealAvatarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '88%'],
+  });
+  const revealAvatarFill = revealAvatarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['4%', '100%'],
+  });
+
+  const bannerTranslateY = bannerAnim.interpolate({
+    inputRange: [0, 1, 2],
+    outputRange: [25, -8, -45],
+  });
+  const bannerScale = bannerAnim.interpolate({
+    inputRange: [0, 1, 2],
+    outputRange: [0.5, 1.15, 0.85],
+  });
+  const bannerOpacity = bannerAnim.interpolate({
+    inputRange: [0, 0.2, 1.5, 2],
+    outputRange: [0, 1, 1, 0],
+  });
 
   return (
     <View style={styles.container}>
-      {/* Top Bar: Timer, Nickname, Live Coins, Pause & Exit */}
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.modeTitle}>{mode} • LVL {level}</Text>
-          <Text style={styles.metaTxt}>
-            {user?.nickname || 'Player'} • ⏱ {formatTime(elapsedSec)}
+      <View style={styles.topHud}>
+        <TouchableOpacity style={styles.hudBtn} onPress={() => setPaused((p) => !p)}>
+          <Text style={styles.hudBtnText}>{paused ? '▶' : '⏸'}</Text>
+        </TouchableOpacity>
+
+        <View style={[styles.timerPill, timeLeft <= 15 && styles.timerDanger]}>
+          <Text style={[styles.timerText, timeLeft <= 15 && { color: '#FF4D4F' }]}>
+            {timeLeft}s
           </Text>
         </View>
 
-        <View style={styles.liveCoinPill}>
-          <Text style={styles.liveCoinTxt}>+{sessionCoins} M</Text>
-        </View>
-
-        <View style={styles.ctrlRow}>
-          <TouchableOpacity style={styles.ctrlBtn} onPress={() => setPaused(true)}>
-            <Text style={styles.ctrlTxt}>❚❚</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.ctrlBtn, styles.exitBtn]} onPress={handleExitPress}>
-            <Text style={styles.ctrlTxt}>✕</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Live Top Avatar Progress Bar synced across gameplay (UPDATE7) */}
-      <View style={styles.avatarBar}>
-        <View style={styles.avatarBarTop}>
-          <Text style={styles.avatarBarLbl}>
-            E-Gift Voucher {activeIndex + 1} (₹{Number(activeVoucher?.amount || 100).toLocaleString()})
-          </Text>
-          <Text style={styles.avatarBarPct}>{progressPct}%</Text>
-        </View>
-        <View style={styles.rail}>
-          <View style={[styles.railFill, { width: `${progressPct}%` }]} />
-          <View style={[styles.miniAvatar, { left: `${Math.min(88, Math.max(0, progressPct - 4))}%` }]}>
-            <Text style={{ fontSize: 13 }}>🧑🏽‍🚀</Text>
+        <View style={styles.coinHud}>
+          <View style={styles.mDot}>
+            <Text style={styles.mDotTxt}>M</Text>
           </View>
+          <Text style={styles.coinHudVal}>+{sessionCoins}</Text>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.hudBtn, { borderColor: '#FF4D4F' }]}
+          onPress={onExitToDashboard}
+        >
+          <Text style={[styles.hudBtnText, { color: '#FF4D4F' }]}>✕</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.trackBox}>
+        <View style={styles.trackMeta}>
+          <Text style={styles.startTxt}>START</Text>
+          <Text style={styles.targetTxt}>
+            {activeTier.title} (₹{activeTier.rupees.toLocaleString('en-IN')})
+          </Text>
+        </View>
+        <View style={styles.trackRail}>
+          <Animated.View style={[styles.trackFill, { width: avatarFill }]} />
+          <Animated.View style={[styles.avatarSphere, { left: avatarLeft }]}>
+            <Text style={styles.avatarLetter}>M</Text>
+          </Animated.View>
         </View>
       </View>
 
-      {/* Strict Score-Gated Level Bar */}
-      <View style={styles.scoreRow}>
-        <Text style={styles.scoreTxt}>Score: {score}</Text>
-        <Text style={styles.targetTxt}>Level {level + 1} Target: {levelTargetPoints} pts</Text>
+      <View style={styles.levelBar}>
+        <Text style={styles.modeLabel}>{mode}</Text>
+        <Text style={styles.levelLabel}>
+          LVL {level} • {score}/{levelTargetScore} PTS
+        </Text>
       </View>
 
-      {/* 8x8 3D Game Board */}
-      <View style={styles.boardWrap}>
-        {isBlockMode
-          ? blockGrid.map((row, rIdx) => (
-              <View key={rIdx} style={styles.gridRow}>
-                {row.map((cellColor, cIdx) => (
-                  <TouchableOpacity
-                    key={cIdx}
-                    style={[
-                      styles.cell,
-                      cellColor && {
-                        backgroundColor: cellColor,
-                        borderTopWidth: 3,
-                        borderTopColor: 'rgba(255,255,255,0.65)',
-                      },
-                    ]}
-                    onPress={() => handlePlaceBlock(rIdx, cIdx)}
-                    activeOpacity={0.8}
+      <Animated.View style={[styles.boardCard, { transform: [{ translateX: shakeAnim }] }]}>
+        {grid.map((row, rIdx) => (
+          <View key={rIdx} style={styles.boardRow}>
+            {row.map((val, cIdx) => {
+              const isSel =
+                isCrystalMode && selectedCell?.r === rIdx && selectedCell?.c === cIdx;
+              return (
+                <TouchableOpacity
+                  key={cIdx}
+                  activeOpacity={0.85}
+                  onPress={() =>
+                    isCrystalMode
+                      ? handleCrystalPress(rIdx, cIdx)
+                      : handleBlockkCellPress(rIdx, cIdx)
+                  }
+                >
+                  <Realistic3DCell
+                    val={val}
+                    isCrystal={isCrystalMode}
+                    isSelected={isSel}
+                    size={CELL_SIZE}
                   />
-                ))}
-              </View>
-            ))
-          : jewelGrid.map((row, rIdx) => (
-              <View key={rIdx} style={styles.gridRow}>
-                {row.map((gemIdx, cIdx) => {
-                  const isSel = selectedCell?.r === rIdx && selectedCell?.c === cIdx;
-                  return (
-                    <TouchableOpacity
-                      key={cIdx}
-                      style={[styles.cell, isSel && styles.selectedCell]}
-                      onPress={() => handleJewelTap(rIdx, cIdx)}
-                      activeOpacity={0.8}
-                    >
-                      <View
-                        style={[
-                          styles.jewelOrb,
-                          { backgroundColor: GEM_COLORS[gemIdx] },
-                        ]}
-                      />
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ))}
-      </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ))}
+      </Animated.View>
 
-      {/* Bottom Tray (Piece Selector for BLOCKK BLAST or End Round Button for COLOUR CRUSH) */}
-      {isBlockMode ? (
-        <View style={styles.trayRow}>
-          {tray.map((piece, idx) => (
-            <TouchableOpacity
-              key={piece.uid}
-              disabled={piece.used}
-              onPress={() => setSelectedPieceIdx(idx)}
-              style={[
-                styles.traySlot,
-                selectedPieceIdx === idx && !piece.used && styles.traySlotActive,
-                piece.used && { opacity: 0.25 },
-              ]}
-            >
-              <Text style={styles.pieceLabel}>{piece.id.toUpperCase()}</Text>
-              <View style={styles.miniShapeWrap}>
-                {piece.cells.map(([dr, dc], k) => (
-                  <View
-                    key={k}
-                    style={[
-                      styles.miniBlock,
-                      {
-                        backgroundColor: BLOCK_COLORS[piece.colorIdx],
-                        top: dr * 11,
-                        left: dc * 11,
-                      },
-                    ]}
-                  />
+      {!isCrystalMode ? (
+        <View style={styles.trayContainer}>
+          {tray.map((piece, idx) => {
+            const active = idx === selectedPiece && !piece.used;
+            return (
+              <TouchableOpacity
+                key={piece.id}
+                disabled={piece.used}
+                onPress={() => setSelectedPiece(idx)}
+                style={[
+                  styles.trayCard,
+                  active && styles.trayCardActive,
+                  piece.used && { opacity: 0.2 },
+                ]}
+              >
+                {piece.matrix.map((mRow, mr) => (
+                  <View key={mr} style={{ flexDirection: 'row' }}>
+                    {mRow.map((cell, mc) => (
+                      <View key={mc} style={{ width: 17, height: 17 }}>
+                        {cell ? (
+                          <Realistic3DCell val={piece.colorIdx} isCrystal={false} size={17} />
+                        ) : null}
+                      </View>
+                    ))}
+                  </View>
                 ))}
-              </View>
-            </TouchableOpacity>
-          ))}
+              </TouchableOpacity>
+            );
+          })}
         </View>
       ) : (
-        <TouchableOpacity
-          style={styles.finishCrushBtn}
-          onPress={() => finishRound(sessionCoins, score)}
-        >
-          <Text style={styles.finishCrushTxt}>COLLECT COINS & FINISH ROUND</Text>
-        </TouchableOpacity>
+        <Text style={styles.crystalHint}>
+          Tap adjacent 3D crystals to trigger chain cascades & time bonuses!
+        </Text>
       )}
 
-      {/* Pause Modal */}
-      <Modal visible={paused} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.popupCard}>
-            <Text style={styles.popupTitle}>Game Paused</Text>
-            <Text style={styles.popupSub}>Session M Coins: +{sessionCoins}</Text>
-            <TouchableOpacity style={styles.primaryBtn} onPress={() => setPaused(false)}>
-              <Text style={styles.primaryBtnTxt}>RESUME GAME</Text>
-            </TouchableOpacity>
+      <View pointerEvents="none" style={styles.shatterOverlay}>
+        {shatterPool.map((p, idx) => {
+          const tx = p.anim.interpolate({ inputRange: [0, 1], outputRange: [0, p.dx] });
+          const ty = p.anim.interpolate({ inputRange: [0, 1], outputRange: [0, p.dy] });
+          const op = p.anim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.85, 0] });
+          return (
+            <Animated.View
+              key={idx}
+              style={[
+                styles.shardPiece,
+                {
+                  backgroundColor: p.color,
+                  opacity: op,
+                  transform: [{ translateX: tx }, { translateY: ty }, { rotate: `${idx * 24}deg` }],
+                },
+              ]}
+            />
+          );
+        })}
+      </View>
+
+      {floatingBanner && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.comboPopup,
+            {
+              opacity: bannerOpacity,
+              transform: [{ translateY: bannerTranslateY }, { scale: bannerScale }],
+            },
+          ]}
+        >
+          <Text style={styles.comboMainTxt}>{floatingBanner.title}</Text>
+          {floatingBanner.bonusSec > 0 && (
+            <Text style={styles.comboTimeTxt}>+{floatingBanner.bonusSec}s TIME BONUS!</Text>
+          )}
+        </Animated.View>
+      )}
+
+      <Modal visible={roundOverModal} transparent animationType="slide">
+        <View style={styles.revealBackdrop}>
+          <View style={styles.revealCard}>
             <TouchableOpacity
-              style={styles.secondaryBtn}
+              style={styles.revealClose}
               onPress={() => {
-                setPaused(false);
-                finishRound(sessionCoins, score);
+                setRoundOverModal(false);
+                if (onExitToDashboard) onExitToDashboard();
               }}
             >
-              <Text style={styles.secondaryBtnTxt}>SAVE & EXIT</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Round Over Summary Modal (UPDATE3 & UPDATE8) */}
-      <Modal visible={roundOver} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.popupCard}>
-            <Text style={styles.popupTitle}>Round Over!</Text>
-            <Text style={styles.roundStat}>Final Score: {score}</Text>
-            <Text style={styles.roundCoins}>Session Earned: +{sessionCoins} M Coins</Text>
-            <Text style={styles.roundTotal}>
-              Total Balance: {liveTotalCoins.toLocaleString()} M Coins ({progressPct}% of Voucher {activeIndex + 1})
-            </Text>
-
-            <TouchableOpacity style={styles.primaryBtn} onPress={handleRetry}>
-              <Text style={styles.primaryBtnTxt}>Try Again and Win More Coins</Text>
+              <Text style={styles.revealCloseTxt}>✕</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.secondaryBtn} onPress={onExitToDashboard}>
-              <Text style={styles.secondaryBtnTxt}>Back to Dashboard</Text>
+            <Text style={styles.revealTitle}>ROUND COMPLETE!</Text>
+            <Text style={styles.revealSub}>{mode}</Text>
+
+            <View style={styles.revealStats}>
+              <View style={styles.revealStatBox}>
+                <Text style={styles.revealStatLbl}>SCORE</Text>
+                <Text style={styles.revealStatVal}>{roundResult.score}</Text>
+              </View>
+              <View style={styles.revealStatBox}>
+                <Text style={styles.revealStatLbl}>M COINS WON</Text>
+                <Text style={[styles.revealStatVal, { color: '#FFD700' }]}>
+                  +{roundResult.earnedCoins}
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.trackBox, { width: '100%', marginVertical: 14 }]}>
+              <View style={styles.trackMeta}>
+                <Text style={styles.startTxt}>START</Text>
+                <Text style={styles.targetTxt}>
+                  {activeTier.title} (₹{activeTier.rupees.toLocaleString('en-IN')})
+                </Text>
+              </View>
+              <View style={styles.trackRail}>
+                <Animated.View style={[styles.trackFill, { width: revealAvatarFill }]} />
+                <Animated.View style={[styles.avatarSphere, { left: revealAvatarLeft }]}>
+                  <Text style={styles.avatarLetter}>M</Text>
+                </Animated.View>
+              </View>
+            </View>
+
+            <TouchableOpacity style={styles.retryBtn} onPress={handleRetrySameGame}>
+              <Text style={styles.retryBtnTxt}>Try Again and Win More Coins</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -495,152 +809,282 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#05070D',
-    paddingHorizontal: 12,
+    justifyContent: 'space-between',
     paddingVertical: 8,
-    justifyContent: 'space-between',
   },
-  header: {
+  topHud: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
   },
-  modeTitle: { color: '#38BDF8', fontSize: 14, fontWeight: '900' },
-  metaTxt: { color: '#94A3B8', fontSize: 11, fontWeight: '700' },
-  liveCoinPill: {
-    backgroundColor: '#29220A',
+  hudBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#111726',
+    borderWidth: 1,
+    borderColor: '#263248',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hudBtnText: { color: '#FFF', fontSize: 13, fontWeight: '900' },
+  timerPill: {
+    backgroundColor: '#111726',
+    paddingHorizontal: 16,
+    paddingVertical: 5,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: '#00E5FF',
+  },
+  timerDanger: { borderColor: '#FF4D4F' },
+  timerText: { color: '#00E5FF', fontSize: 15, fontWeight: '900' },
+  coinHud: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#141A29',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: '#FFD700',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 16,
   },
-  liveCoinTxt: { color: '#FFD700', fontWeight: '900', fontSize: 13 },
-  ctrlRow: { flexDirection: 'row', gap: 6 },
-  ctrlBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#1E293B',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  exitBtn: { backgroundColor: '#7F1D1D' },
-  ctrlTxt: { color: '#FFFFFF', fontWeight: '900', fontSize: 12 },
-  avatarBar: {
-    backgroundColor: '#0B1120',
+  mDot: {
+    width: 19,
+    height: 19,
     borderRadius: 10,
+    backgroundColor: '#FFD700',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
+  },
+  mDotTxt: { color: '#05070D', fontSize: 11, fontWeight: '900' },
+  coinHudVal: { color: '#FFD700', fontSize: 13, fontWeight: '900' },
+  trackBox: {
+    marginHorizontal: 14,
+    backgroundColor: '#0E1422',
+    borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: '#222F4A',
   },
-  avatarBarTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  avatarBarLbl: { color: '#E2E8F0', fontSize: 10, fontWeight: '800' },
-  avatarBarPct: { color: '#FFD700', fontSize: 10, fontWeight: '900' },
-  rail: { height: 8, backgroundColor: '#1E293B', borderRadius: 4, justifyContent: 'center' },
-  railFill: { height: '100%', backgroundColor: '#F59E0B', borderRadius: 4 },
-  miniAvatar: {
+  trackMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  startTxt: { color: '#64748B', fontSize: 9, fontWeight: '800' },
+  targetTxt: { color: '#FFD700', fontSize: 10, fontWeight: '800' },
+  trackRail: {
+    height: 16,
+    backgroundColor: '#1A233A',
+    borderRadius: 8,
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  trackFill: {
+    height: '100%',
+    backgroundColor: '#00E676',
+    borderRadius: 8,
+  },
+  avatarSphere: {
     position: 'absolute',
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#1E293B',
-    borderWidth: 1.5,
-    borderColor: '#FFD700',
-    justifyContent: 'center',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#FFD700',
+    borderWidth: 2,
+    borderColor: '#FFF',
     alignItems: 'center',
-    top: -7,
+    justifyContent: 'center',
+    elevation: 5,
   },
-  scoreRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 },
-  scoreTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  targetTxt: { color: '#4ADE80', fontSize: 12, fontWeight: '700' },
-  boardWrap: {
+  avatarLetter: { color: '#05070D', fontSize: 12, fontWeight: '900' },
+  levelBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+  },
+  modeLabel: { color: '#FFF', fontSize: 13, fontWeight: '900', letterSpacing: 0.8 },
+  levelLabel: { color: '#00E676', fontSize: 12, fontWeight: '800' },
+  boardCard: {
     alignSelf: 'center',
-    backgroundColor: '#0B1120',
+    backgroundColor: '#0D121F',
     padding: 6,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: '#263450',
+  },
+  boardRow: { flexDirection: 'row' },
+  emptyCell: {
+    backgroundColor: '#141B2B',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#1E273D',
+    margin: 1,
+  },
+  cubeOuter: {
+    borderRadius: 7,
+    borderTopWidth: 4,
+    borderLeftWidth: 3.5,
+    borderRightWidth: 3.5,
+    borderBottomWidth: 5,
+    margin: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+  },
+  cubeSpecular: {
+    position: 'absolute',
+    top: 2,
+    left: 3,
+    right: 3,
+    height: '28%',
+    borderRadius: 4,
+    opacity: 0.45,
+  },
+  cubeInnerBevel: {
+    width: '70%',
+    height: '70%',
+    borderRadius: 4,
+    borderWidth: 1,
+    opacity: 0.55,
+  },
+  crystalOuter: {
+    borderRadius: 10,
+    borderTopWidth: 3.5,
+    borderLeftWidth: 3,
+    borderRightWidth: 3,
+    borderBottomWidth: 4.5,
+    margin: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 5,
+  },
+  selectedGlow: {
+    borderColor: '#FFFFFF',
+    borderWidth: 2,
+  },
+  crystalFacet: {
+    width: '56%',
+    height: '56%',
+    borderRadius: 4,
+    borderTopWidth: 2,
+    borderBottomWidth: 2,
+    transform: [{ rotate: '45deg' }],
+  },
+  crystalSparkle: {
+    position: 'absolute',
+    top: 4,
+    left: 5,
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#FFFFFF',
+    opacity: 0.85,
+  },
+  trayContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingHorizontal: 12,
+    height: 76,
+    alignItems: 'center',
+  },
+  trayCard: {
+    width: 92,
+    height: 70,
+    backgroundColor: '#101624',
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: '#1E293B',
-  },
-  gridRow: { flexDirection: 'row' },
-  cell: {
-    width: 36,
-    height: 36,
-    margin: 1.5,
-    borderRadius: 6,
-    backgroundColor: '#131C31',
-    justifyContent: 'center',
+    borderColor: '#232F46',
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  selectedCell: {
+  trayCardActive: {
+    borderColor: '#FFD700',
+    backgroundColor: '#192238',
+    transform: [{ scale: 1.05 }],
+  },
+  crystalHint: {
+    color: '#94A3B8',
+    fontSize: 12,
+    textAlign: 'center',
+    fontWeight: '600',
+    paddingVertical: 10,
+  },
+  shatterOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 50,
+  },
+  shardPiece: {
+    position: 'absolute',
+    width: 10,
+    height: 10,
+    borderRadius: 2,
+  },
+  comboPopup: {
+    position: 'absolute',
+    top: '40%',
+    alignSelf: 'center',
+    backgroundColor: 'rgba(10, 14, 24, 0.92)',
+    paddingHorizontal: 20,
+    paddingVertical: 9,
+    borderRadius: 22,
     borderWidth: 2,
     borderColor: '#FFD700',
-  },
-  jewelOrb: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.75)',
-  },
-  trayRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-  traySlot: {
-    flex: 1,
-    height: 62,
-    backgroundColor: '#0F172A',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#1E293B',
     alignItems: 'center',
-    justifyContent: 'center',
+    zIndex: 60,
   },
-  traySlotActive: { borderColor: '#FFD700', borderWidth: 2 },
-  pieceLabel: { color: '#64748B', fontSize: 8, fontWeight: '800', position: 'absolute', top: 4, right: 6 },
-  miniShapeWrap: { width: 34, height: 24, position: 'relative' },
-  miniBlock: { position: 'absolute', width: 10, height: 10, borderRadius: 2 },
-  finishCrushBtn: {
-    backgroundColor: '#E879F9',
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  finishCrushTxt: { color: '#05070D', fontWeight: '900', fontSize: 13 },
-  modalOverlay: {
+  comboMainTxt: { color: '#FFD700', fontSize: 19, fontWeight: '900', letterSpacing: 1 },
+  comboTimeTxt: { color: '#00E676', fontSize: 12, fontWeight: '800', marginTop: 2 },
+  revealBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    backgroundColor: 'rgba(0,0,0,0.88)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
-  popupCard: {
-    width: '88%',
-    backgroundColor: '#0F172A',
-    borderRadius: 18,
+  revealCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#0F1626',
+    borderRadius: 20,
     padding: 22,
     alignItems: 'center',
     borderWidth: 1.5,
     borderColor: '#FFD700',
   },
-  popupTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', marginBottom: 8 },
-  popupSub: { color: '#FFD700', fontSize: 14, fontWeight: '700', marginBottom: 16 },
-  roundStat: { color: '#CBD5E1', fontSize: 15, fontWeight: '700', marginBottom: 4 },
-  roundCoins: { color: '#FFD700', fontSize: 18, fontWeight: '900', marginBottom: 6 },
-  roundTotal: { color: '#4ADE80', fontSize: 12, textAlign: 'center', marginBottom: 16 },
-  primaryBtn: {
+  revealClose: { position: 'absolute', top: 12, right: 14, padding: 6 },
+  revealCloseTxt: { color: '#94A3B8', fontSize: 18, fontWeight: '800' },
+  revealTitle: { color: '#FFD700', fontSize: 20, fontWeight: '900', letterSpacing: 1 },
+  revealSub: { color: '#94A3B8', fontSize: 12, fontWeight: '700', marginTop: 2 },
+  revealStats: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
     width: '100%',
-    backgroundColor: '#FFD700',
-    paddingVertical: 13,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginBottom: 8,
+    marginTop: 14,
   },
-  primaryBtnTxt: { color: '#05070D', fontWeight: '900', fontSize: 13 },
-  secondaryBtn: {
-    width: '100%',
-    backgroundColor: '#1E293B',
-    paddingVertical: 11,
+  revealStatBox: {
+    backgroundColor: '#162038',
+    paddingHorizontal: 22,
+    paddingVertical: 10,
     borderRadius: 12,
     alignItems: 'center',
   },
-  secondaryBtnTxt: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  revealStatLbl: { color: '#94A3B8', fontSize: 10, fontWeight: '800' },
+  revealStatVal: { color: '#FFF', fontSize: 20, fontWeight: '900', marginTop: 2 },
+  retryBtn: {
+    width: '100%',
+    backgroundColor: '#00E676',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  retryBtnTxt: { color: '#05070D', fontSize: 14, fontWeight: '900' },
 });
+
+
