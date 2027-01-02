@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "CubeGrid: Block Puzzle",
-    "slug": "cubegrid-block-puzzle",
+    "slug": "playrewardo",
     "owner": "playrewardo",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -47,3 +47,4 @@
     }
   }
 }
+
