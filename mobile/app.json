@@ -2,12 +2,19 @@
   "expo": {
     "name": "CubeGrid: Block Puzzle",
     "slug": "cubegrid-block-puzzle",
+    "owner": "playrewardo",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "splash": {
-      "backgroundColor": "#0B0E17"
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
     },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.playrewardo.cubegrid"
@@ -15,18 +22,28 @@
     "android": {
       "package": "com.playrewardo.cubegrid",
       "adaptiveIcon": {
-        "backgroundColor": "#0B0E17"
-      }
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#000000"
+      },
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "VIBRATE"
+      ]
     },
     "plugins": [
       [
-        "expo-build-properties",
+        "react-native-google-mobile-ads",
         {
-          "android": {
-            "kotlinVersion": "1.9.25"
-          }
+          "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "063448bb-14db-4b6e-9d3f-37071a8a7884"
+      }
+    }
   }
 }
